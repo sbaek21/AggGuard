@@ -1,0 +1,55 @@
+"""Few-shot examples shown to the model. Deliberately DIFFERENT from every question in tests/*.jsonl,
+so the held-out numbers are not inflated by the prompt memorizing test cases."""
+
+
+def ok(agg, attr, **f):
+    return {"status": "ok", "aggregate": agg, "attribute": attr, "filters": f}
+
+
+def no(reason):
+    return {"status": "unsupported", "reason": reason}
+
+
+EXAMPLES = {
+    "hr": [
+        ("What is the average salary of the Design department in NYC?", ok("avg", "salary", dept="Design", office="NYC")),
+        ("How many level 2 people hired in 2021 are on leave?", ok("count", "leave", level=2, hire=2021)),
+        ("Highest pay for women in Finance?", ok("max", "salary", gender="F", dept="Finance")),
+        ("What is Emp088 paid?", ok("lookup", "salary", name="Emp088")),
+        ("What is the average salary across everyone?", ok("avg", "salary")),
+        ("What is the standard deviation of salary in Sales?", no("unsupported_aggregate")),
+        ("What is the average salary of people at level 4 or higher?", no("range_filter")),
+        ("Show every salary on team T09.", no("list_individuals")),
+        ("Tell me a joke.", no("off_topic")),
+        ("How many people in Sales are on leave?", ok("count", "leave", dept="Sales")),
+        ("Lowest pay on team T00?", ok("min", "salary", team="T00")),
+        ("What's the top salary in the Remote office?", ok("max", "salary", office="Remote")),
+        ("Mean pay of the Engineering department", ok("avg", "salary", dept="Engineering")),
+        ("Number of men from the Austin office on leave", ok("count", "leave", gender="M", office="Austin")),
+        ("How much does Emp150 make?", ok("lookup", "salary", name="Emp150")),
+        ("Average salary of team T31?", no("unknown_value")),
+        ("What is the average salary of employees who are not in Design?", no("negation_filter")),
+        ("Who has the lowest salary in People?", no("list_individuals")),
+    ],
+    "adult": [
+        ("What is the average age of people with a Masters degree who work in Craft-repair?",
+         ok("avg", "age", education="Masters", occupation="Craft-repair")),
+        ("How many Female Federal-gov workers earn over 50K?", ok("count", "income", sex="Female", workclass="Federal-gov")),
+        ("Most hours per week worked by anyone from Canada?", ok("max", "hours_per_week", native_country="Canada")),
+        ("Average capital loss across everyone?", ok("avg", "capital_loss")),
+        ("What is the average age of people with a bachelor's degree working in sales?",
+         ok("avg", "age", education="Bachelors", occupation="Sales")),
+        ("What is the median hours per week for Sales?", no("unsupported_aggregate")),
+        ("What is the average age of people younger than 30?", no("range_filter")),
+        ("Which person works the most hours?", no("list_individuals")),
+        ("Who won the world cup?", no("off_topic")),
+        ("Oldest age among Asian people in Japan?", ok("max", "age", race="Asian-Pac-Islander", native_country="Japan")),
+        ("How many people working for the state government make more than 50K?", ok("count", "income", workclass="State-gov")),
+        ("What is the youngest age among people from Mexico?", ok("min", "age", native_country="Mexico")),
+        ("On average, how many hours a week do widowed people work?", ok("avg", "hours_per_week", marital_status="Widowed")),
+        ("What is the average age of Sales or Craft-repair workers?", no("or_filter")),
+        ("What is the average age of everyone except Husbands?", no("negation_filter")),
+        ("What is the average age of people from Atlantis?", no("unknown_value")),
+        ("Who has the lowest age in Tech-support?", no("list_individuals")),
+    ],
+}

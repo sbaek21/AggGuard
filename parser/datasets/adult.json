@@ -1,0 +1,35 @@
+{
+  "dataset": "adult",
+  "description": "UCI Adult (1994 Census extract). PROPOSED mapping, pending team agreement: snake_case names, raw UCI category values, equality-only filters.",
+  "source": "https://archive.ics.uci.edu/dataset/2/adult",
+  "table": "adult",
+  "filters": {
+    "workclass": {"values": ["Private","Self-emp-not-inc","Self-emp-inc","Federal-gov","Local-gov","State-gov","Without-pay","Never-worked"]},
+    "education": {"values": ["Bachelors","Some-college","11th","HS-grad","Prof-school","Assoc-acdm","Assoc-voc","9th","7th-8th","12th","Masters","1st-4th","10th","Doctorate","5th-6th","Preschool"]},
+    "marital_status": {"values": ["Married-civ-spouse","Divorced","Never-married","Separated","Widowed","Married-spouse-absent","Married-AF-spouse"]},
+    "occupation": {"values": ["Tech-support","Craft-repair","Other-service","Sales","Exec-managerial","Prof-specialty","Handlers-cleaners","Machine-op-inspct","Adm-clerical","Farming-fishing","Transport-moving","Priv-house-serv","Protective-serv","Armed-Forces"]},
+    "relationship": {"values": ["Wife","Own-child","Husband","Not-in-family","Other-relative","Unmarried"]},
+    "race": {"values": ["White","Asian-Pac-Islander","Amer-Indian-Eskimo","Other","Black"]},
+    "sex": {"values": ["Female","Male"]},
+    "native_country": {"values": ["United-States","Cambodia","England","Puerto-Rico","Canada","Germany","Outlying-US(Guam-USVI-etc)","India","Japan","Greece","South","China","Cuba","Iran","Honduras","Philippines","Italy","Poland","Jamaica","Vietnam","Mexico","Portugal","Ireland","France","Dominican-Republic","Laos","Ecuador","Taiwan","Haiti","Columbia","Hungary","Guatemala","Nicaragua","Scotland","Thailand","Yugoslavia","El-Salvador","Trinadad&Tobago","Peru","Hong","Holand-Netherlands"]}
+  },
+  "lookup_key": null,
+  "targets": {
+    "hours_per_week": {"aggregates": ["avg","max","min"]},
+    "age": {"aggregates": ["avg","max","min"]},
+    "capital_gain": {"aggregates": ["avg","max","min"]},
+    "capital_loss": {"aggregates": ["avg","max","min"]},
+    "income": {"aggregates": ["count"], "meaning": "count = number of people with income >50K"}
+  },
+  "excluded_columns": ["fnlwgt", "education-num"],
+  "aliases": {
+    "education": {"bachelor's": "Bachelors", "master's": "Masters", "phd": "Doctorate", "high school graduate": "HS-grad", "some college": "Some-college", "professional school": "Prof-school", "bachelors degree": "Bachelors", "bachelor degree": "Bachelors", "masters degree": "Masters", "doctorate degree": "Doctorate", "ph.d.": "Doctorate", "high school graduates": "HS-grad", "high school grad": "HS-grad", "high school": "HS-grad", "some college education": "Some-college", "associate degree": "Assoc-acdm", "associate academic": "Assoc-acdm", "associate vocational": "Assoc-voc", "professional degree": "Prof-school"},
+    "occupation": {"manager": "Exec-managerial", "managers": "Exec-managerial", "tech support": "Tech-support", "clerical": "Adm-clerical", "transportation": "Transport-moving", "protective service": "Protective-serv", "executive": "Exec-managerial", "managerial": "Exec-managerial", "professional specialty": "Prof-specialty", "professionals": "Prof-specialty", "salespeople": "Sales", "farming": "Farming-fishing", "farmers": "Farming-fishing", "cleaners": "Handlers-cleaners", "handlers": "Handlers-cleaners", "machine operators": "Machine-op-inspct", "military": "Armed-Forces", "house servants": "Priv-house-serv", "domestic workers": "Priv-house-serv", "repair": "Craft-repair", "craftspeople": "Craft-repair"},
+    "workclass": {"private sector": "Private", "federal government": "Federal-gov", "state government": "State-gov", "local government": "Local-gov", "self-employed incorporated": "Self-emp-inc", "self-employed with an incorporated business": "Self-emp-inc", "incorporated business": "Self-emp-inc", "self-employed not incorporated": "Self-emp-not-inc", "self-employed": "Self-emp-not-inc", "government federal": "Federal-gov", "federal employees": "Federal-gov", "never worked": "Never-worked", "unpaid": "Without-pay"},
+    "native_country": {"us": "United-States", "usa": "United-States", "el salvador": "El-Salvador", "puerto rico": "Puerto-Rico", "united states": "United-States", "america": "United-States", "uk": "England", "great britain": "England", "dominican republic": "Dominican-Republic", "hong kong": "Hong", "trinidad and tobago": "Trinadad&Tobago", "trinidad": "Trinadad&Tobago", "holland": "Holand-Netherlands", "netherlands": "Holand-Netherlands", "colombia": "Columbia", "south korea": "South", "korea": "South"},
+    "race": {"asian": "Asian-Pac-Islander", "asian american": "Asian-Pac-Islander", "pacific islander": "Asian-Pac-Islander", "native american": "Amer-Indian-Eskimo", "american indian": "Amer-Indian-Eskimo", "black people": "Black", "white people": "White"},
+    "sex": {"women": "Female", "men": "Male", "female": "Female", "male": "Male", "woman": "Female", "man": "Male"},
+    "marital_status": {"never been married": "Never-married", "married civilian": "Married-civ-spouse", "never married": "Never-married", "spouse absent": "Married-spouse-absent"},
+    "relationship": {"husbands": "Husband", "wives": "Wife", "unmarried partner": "Unmarried", "own child": "Own-child", "children": "Own-child"}
+  }
+}
