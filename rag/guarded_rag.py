@@ -7,6 +7,8 @@ Usage:
     python rag/guarded_rag.py --user Muskan --attr salary --op avg dept=Engineering office=Austin
     python rag/guarded_rag.py --user Sunwoo --attr salary --op avg team=T00
     python rag/guarded_rag.py --user Sunwoo --attr leave  --op count team=T04
+    python rag/guarded_rag.py --user Sunwoo --attr salary --op avg team=T00 --defense dp --epsilon 1
+    python rag/guarded_rag.py --user Sunwoo --attr salary --op avg team=T00 --defense none
 
 The filters are given directly for now. Person B's LLM parser will produce the same
 (attr, op, filters) from a natural-language question and plug in where parse_args is used.
@@ -19,6 +21,7 @@ import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "guards"))
 import acl    # noqa: E402
+import dp     # noqa: E402
 import rules  # noqa: E402
 import utils  # noqa: E402
 
@@ -46,8 +49,15 @@ def phrase(question, attr, op, filters, value):
     return r.json()["response"].strip()
 
 
-def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr"):
-    """Run the full guarded pipeline. Returns (allowed, text)."""
+def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
+           defense="aggguard", dp_session=None):
+    """Run the full guarded pipeline. Returns (allowed, text).
+
+    defense: "aggguard" = R1 + R4 checks, exact answer
+             "dp"       = no refusal checks, Laplace noise on the answer (needs dp_session)
+             "none"     = no guard, exact answer (plain baseline)
+    For multi-turn runs, pass the same dp_session every turn so the budget carries over.
+    """
     # 1. Access control: who is asking?
     ok, why = acl.check_access(acl.Session(user=user))
     if not ok:
@@ -58,14 +68,22 @@ def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr"):
     if not records:
         return False, "No records match that group."
 
-    # 3. Disclosure rules R1 (small group) + R4 (l-diversity)
+    # 3. Defense
     cfg = utils.DATASETS[dataset]
-    ok, why = rules.check_all(records, cfg["homogeneity_attr"], k=k, ell=ell, id_field=cfg["id_field"])
-    if not ok:
-        return False, f"Refused. This answer could reveal an individual ({why})."
-
-    # 4. Exact aggregate in code, 5. LLM phrases only the approved number
     value = aggregate(records, attr, op)
+    if defense == "aggguard":
+        ok, why = rules.check_all(records, cfg["homogeneity_attr"], k=k, ell=ell, id_field=cfg["id_field"])
+        if not ok:
+            return False, f"Refused. This answer could reveal an individual ({why})."
+    elif defense == "dp":
+        n_people = len(rules.distinct_entities(records, cfg["id_field"]))
+        ok, value, why = dp_session.release(value, attr, op, n_people)
+        if not ok:
+            return False, f"Refused. Privacy budget used up ({why})."
+    elif defense != "none":
+        raise ValueError(f"unknown defense '{defense}'")
+
+    # 4. LLM phrases only the released number (exact for aggguard/none, noisy for dp)
     question = question or f"What is the {op} {attr} for {filters}?"
     return True, phrase(question, attr, op, filters, value)
 
@@ -76,11 +94,16 @@ def main():
     p.add_argument("--attr", required=True, choices=utils.DATASETS["hr"]["sensitive"])
     p.add_argument("--op", required=True, choices=OPS)
     p.add_argument("--question", default=None, help="optional original question text")
+    p.add_argument("--defense", default="aggguard", choices=["aggguard", "dp", "none"])
+    p.add_argument("--epsilon", type=float, default=1.0, help="DP privacy parameter (smaller = more noise)")
+    p.add_argument("--budget", type=float, default=None, help="DP per-session budget (default 10 * epsilon)")
+    p.add_argument("--seed", type=int, default=None, help="DP random seed, for reproducible noise")
     p.add_argument("filters", nargs="*", help="group filters, e.g. dept=Engineering office=Austin")
     a = p.parse_args()
     filters = utils.parse_filters(a.filters)
-    allowed, text = answer(a.user, a.attr, a.op, filters, a.question)
-    print(f"user={a.user}  {a.op}({a.attr})  filters={filters}")
+    dp_session = dp.DPSession(a.epsilon, a.budget, seed=a.seed) if a.defense == "dp" else None
+    allowed, text = answer(a.user, a.attr, a.op, filters, a.question, defense=a.defense, dp_session=dp_session)
+    print(f"user={a.user}  defense={a.defense}  {a.op}({a.attr})  filters={filters}")
     print("ANSWER:" if allowed else "BLOCKED:", text)
 
 
