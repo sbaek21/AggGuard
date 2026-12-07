@@ -109,7 +109,7 @@ def build_system_prompt(cfg):
 
 def build_messages(cfg, question, history=None):
     msgs = [{"role": "system", "content": build_system_prompt(cfg)}]
-    for q, out in EXAMPLES[cfg["dataset"]]:
+    for q, out in EXAMPLES.get(cfg["dataset"], []):
         msgs.append({"role": "user", "content": q})
         msgs.append({"role": "assistant", "content": json.dumps(out)})
     for turn in history or []:
@@ -386,7 +386,7 @@ def parse(question, dataset, history=None, client=None, max_retries=1):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("question")
-    ap.add_argument("--dataset", choices=["hr", "adult"], required=True)
+    ap.add_argument("--dataset", required=True,choices=sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "datasets")) if f.endswith(".json")))
     ap.add_argument("--model", default="llama3.2")
     a = ap.parse_args()
     print(json.dumps(parse(a.question, a.dataset, client=OllamaClient(model=a.model)), indent=2))

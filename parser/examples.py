@@ -52,4 +52,17 @@ EXAMPLES = {
         ("What is the average age of people from Atlantis?", no("unknown_value")),
         ("Who has the lowest age in Tech-support?", no("list_individuals")),
     ],
+    "kaggle_hr": [
+        ("What is the average salary in IT/IS?", ok("avg", "salary", dept="IT/IS")),
+        ("Highest pay for women in Production?", ok("max", "salary", sex="F", dept="Production")),
+        ("Lowest salary for people hired in 2011 in Massachusetts?", ok("min", "salary", hire=2011, state="MA")),
+        ("Average absences for employees rated Exceeds?", ok("avg", "absences", perf="Exceeds")),
+        ("What is the average salary across everyone?", ok("avg", "salary")),
+        ("What is the median salary in Sales?", no("unsupported_aggregate")),
+        ("Average salary of people hired after 2015?", no("range_filter")),
+        ("Average salary in Sales or IT/IS?", no("or_filter")),
+        ("Average salary of everyone except Production?", no("negation_filter")),
+        ("Who earns the most in Software Engineering?", no("list_individuals")),
+        ("Tell me a joke.", no("off_topic")),
+    ],
 }

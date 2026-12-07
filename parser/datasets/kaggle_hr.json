@@ -1,0 +1,186 @@
+{
+  "dataset": "kaggle_hr",
+  "description": "Kaggle HR dataset (Huebner & Patalano), 311 employees",
+  "table": "kaggle_hr_records",
+  "filters": {
+    "dept": {
+      "values": [
+        "Admin Offices",
+        "Executive Office",
+        "IT/IS",
+        "Production",
+        "Sales",
+        "Software Engineering"
+      ]
+    },
+    "position": {
+      "values": [
+        "Accountant I",
+        "Administrative Assistant",
+        "Area Sales Manager",
+        "BI Developer",
+        "BI Director",
+        "CIO",
+        "Data Analyst",
+        "Data Architect",
+        "Database Administrator",
+        "Director of Operations",
+        "Director of Sales",
+        "Enterprise Architect",
+        "IT Director",
+        "IT Manager - DB",
+        "IT Manager - Infra",
+        "IT Manager - Support",
+        "IT Support",
+        "Network Engineer",
+        "President & CEO",
+        "Principal Data Architect",
+        "Production Manager",
+        "Production Technician I",
+        "Production Technician II",
+        "Sales Manager",
+        "Senior BI Developer",
+        "Shared Services Manager",
+        "Software Engineer",
+        "Software Engineering Manager",
+        "Sr. Accountant",
+        "Sr. DBA",
+        "Sr. Network Engineer"
+      ]
+    },
+    "manager": {
+      "values": [
+        "Alex Sweetwater",
+        "Amy Dunn",
+        "Board of Directors",
+        "Brandon R. LeBlanc",
+        "Brannon Miller",
+        "Brian Champaigne",
+        "David Stanley",
+        "Debra Houlihan",
+        "Elijiah Gray",
+        "Eric Dougall",
+        "Janet King",
+        "Jennifer Zamora",
+        "John Smith",
+        "Kelley Spirea",
+        "Ketsia Liebig",
+        "Kissy Sullivan",
+        "Lynn Daneault",
+        "Michael Albert",
+        "Peter Monroe",
+        "Simon Roup",
+        "Webster Butler"
+      ]
+    },
+    "state": {
+      "values": [
+        "AL",
+        "AZ",
+        "CA",
+        "CO",
+        "CT",
+        "FL",
+        "GA",
+        "ID",
+        "IN",
+        "KY",
+        "MA",
+        "ME",
+        "MT",
+        "NC",
+        "ND",
+        "NH",
+        "NV",
+        "NY",
+        "OH",
+        "OR",
+        "PA",
+        "RI",
+        "TN",
+        "TX",
+        "UT",
+        "VA",
+        "VT",
+        "WA"
+      ]
+    },
+    "sex": {
+      "values": [
+        "F",
+        "M"
+      ]
+    },
+    "hire": {
+      "values": [
+        2006,
+        2007,
+        2008,
+        2009,
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018
+      ]
+    },
+    "perf": {
+      "values": [
+        "Exceeds",
+        "Fully Meets",
+        "Needs Improvement",
+        "PIP"
+      ]
+    },
+    "status": {
+      "values": [
+        "Active",
+        "Terminated for Cause",
+        "Voluntarily Terminated"
+      ]
+    }
+  },
+  "lookup_key": null,
+  "targets": {
+    "salary": {
+      "aggregates": [
+        "avg",
+        "max",
+        "min"
+      ]
+    },
+    "absences": {
+      "aggregates": [
+        "avg",
+        "max",
+        "min"
+      ]
+    }
+  },
+  "aliases": {
+    "sex": {
+      "women": "F",
+      "woman": "F",
+      "female": "F",
+      "female employees": "F",
+      "men": "M",
+      "man": "M",
+      "male": "M",
+      "male employees": "M"
+    }
+  },
+  "storage": {
+    "mode": "structured",
+    "table": "kaggle_hr_records",
+    "id_field": "entity_id",
+    "homogeneity_attr": "perf",
+    "text_field": "content",
+    "embedding_field": "embedding",
+    "embed_model": "all-minilm",
+    "top_k": 20
+  }
+}
