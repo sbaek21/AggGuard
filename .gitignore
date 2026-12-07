@@ -4,4 +4,10 @@ __pycache__/
 .DS_Store
 parser/results/
 data/*.csv
-data/*.zip
+data/*.zipdata/**/*.csv
+data/**/*.zip
+data/**/*.jar
+data/**/*.txt
+data/synthea/output/
+data/enron/*
+data/synthea/*
