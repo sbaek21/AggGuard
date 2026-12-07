@@ -7,7 +7,7 @@ Usage (Postgres + Ollama running, see README):
 """
 import os
 import sys
-
+import json
 import psycopg2
 import psycopg2.extras
 import requests
@@ -21,15 +21,23 @@ DB_PARAMS = {"dbname": "mydb", "user": "myuser", "password": "mypassword",
 
 # Dataset config: which columns can be used as filters, and which attribute is sensitive.
 # Only these column names ever reach SQL, so user input can't inject SQL.
-DATASETS = {
-    "hr": {
-        "table": "hr_records",
-        "id_field": "entity_id",
-        "filter_cols": {"dept": str, "team": str, "office": str, "level": int, "gender": str, "hire": int},
-        "sensitive": ["salary", "leave"],
-        "homogeneity_attr": "leave",   # checked by l-diversity (R4)
-    },
-}
+DATASETS = {}
+_CFG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "parser", "datasets")
+for _f in sorted(os.listdir(_CFG_DIR)):
+    if not _f.endswith(".json"):
+        continue
+    _cfg = json.load(open(os.path.join(_CFG_DIR, _f)))
+    _st = _cfg.get("storage")
+    if _st:
+        DATASETS[_cfg["dataset"]] = {
+            "table": _st["table"],
+            "id_field": _st["id_field"],
+            "filter_cols": {c: (int if s["values"] and isinstance(s["values"][0], int) else str)
+                            for c, s in _cfg["filters"].items()},
+            "sensitive": list(_cfg["targets"]),
+            "homogeneity_attr": _st["homogeneity_attr"],
+            "mode": _st.get("mode", "structured"),
+        }
 
 
 def get_conn():
