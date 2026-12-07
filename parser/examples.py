@@ -95,3 +95,5 @@ EXAMPLES = {
         ("What was Enron's stock price in 2001?", no("off_topic")),
     ],
 }
+
+EXAMPLES["synthea_notes_noisy"] = EXAMPLES["synthea_notes"]   # same questions, noisier notes

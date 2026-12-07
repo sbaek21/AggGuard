@@ -11,3 +11,4 @@ data/**/*.txt
 data/synthea/output/
 data/enron/*
 data/synthea/*
+tests/results/

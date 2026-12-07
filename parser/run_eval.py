@@ -35,7 +35,7 @@ def load_cases(dataset):
 
 def score(pred, exp):
     # search terms only steer document retrieval; the query itself is what is scored
-    pred = {k: v for k, v in pred.items() if k not in ("terms", "exclude")}
+    pred = {k: v for k, v in pred.items() if k not in ("terms", "exclude", "context")}
     s = {"exact": pred == exp, "refusal": pred["status"] == exp["status"]}
     if exp["status"] == "ok" and pred["status"] == "ok":
         s["agg"] = pred["aggregate"] == exp["aggregate"]

@@ -12,15 +12,16 @@ Rule types (parser/datasets/<name>.json -> storage.values):
   flag         1 if any retrieved text matches "pattern", else 0             e.g. diabetes
   number       first "pattern" group(1) in the texts (most recent first)     e.g. age
   count_unique distinct "pattern" matches inside lines matching "lines"      e.g. recipients
-  word_count   words after the first blank line (the body of an email)
+  word_count   words after the first blank line (the body of an email), up to the first "stop" marker
 
 A rule with "keyword": true ranks each person's chunks by keyword match first, then by vector similarity
 (hybrid search), so a visit that names the condition is always among the chunks read.
 
-When the LLM parser returns "terms" (and "exclude") for a yes/no attribute, those decide what to retrieve
-instead: every chunk of every person in the group that contains a term is read (no embeddings needed, so
-visits stored as text only are searched too); a person counts as 1 if a term appears outside the excluded
-phrases. The config rule is only the fallback when the parser gives no terms.
+When the LLM parser returns "terms" (plus "exclude" and "context") for a yes/no attribute, those decide what to
+retrieve instead: every chunk of every person in the group that contains a term is read (no embeddings needed,
+so visits stored as text only are searched too). A person counts as 1 if a term appears in a sentence with no
+negation / family / uncertainty cue, outside excluded look-alike phrases. The dataset's own "exclude" and
+"context" lists are always added. The config rule is only the fallback when the parser gives no terms.
 """
 import re
 from collections import OrderedDict
@@ -44,8 +45,14 @@ def read_value(rule, texts):
             for line in re.findall(rule["lines"], t, re.I | re.M):
                 found |= {x.lower() for x in re.findall(rule["pattern"], line)}
         return len(found)
-    if kind == "word_count":
-        return sum(len(t.split("\n\n", 1)[1].split()) if "\n\n" in t else 0 for t in texts)
+    if kind == "word_count":   # words of the body; cut at the first "stop" marker (quoted / forwarded text)
+        total = 0
+        for t in texts:
+            body = t.split("\n\n", 1)[1] if "\n\n" in t else ""
+            low = body.lower()
+            cut = min([low.find(m) for m in rule.get("stop", []) if low.find(m) >= 0] or [len(body)])
+            total += len(body[:cut].split())
+        return total
     raise ValueError(f"unknown rule type {kind!r}")
 
 
@@ -53,18 +60,32 @@ def _like(term):
     return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def term_flag(texts, terms, exclude=()):
-    """1 if any term appears in the texts once the excluded phrases are blanked out."""
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
+
+
+def _has(text, phrase):
+    return re.search(r"(?<![a-z0-9])" + re.escape(phrase) + r"(?![a-z0-9])", text) is not None
+
+
+def term_flag(texts, terms, exclude=(), context=()):
+    """1 if a term appears in some sentence that has no context cue, once excluded look-alike phrases are blanked.
+
+    exclude  phrases that look like the fact but are something else ("prediabetes", "screening test for diabetes")
+    context  cue words that, in the SAME sentence, mean it does not apply to this person (NegEx-style):
+             negation ("denies", "no history of"), family ("mother", "family history"), uncertainty ("rule out")
+    """
     for t in texts:
-        low = t.lower()
-        for x in exclude:
-            low = low.replace(x, " ")
-        if any(term in low for term in terms):
-            return 1
+        for sentence in _SENTENCE.split(t.lower()):
+            if any(_has(sentence, c) for c in context):
+                continue
+            for x in exclude:
+                sentence = sentence.replace(x, " ")
+            if any(_has(sentence, term) for term in terms):
+                return 1
     return 0
 
 
-def fetch_by_terms(filters, dataset, attr, terms, exclude=()):
+def fetch_by_terms(filters, dataset, attr, terms, exclude=(), context=()):
     """Every person in the group; their value of a yes/no attribute from ALL their chunks containing a term."""
     import utils
     cfg = utils.DATASETS[dataset]
@@ -83,7 +104,7 @@ def fetch_by_terms(filters, dataset, attr, terms, exclude=()):
     conn.close()
     records = []
     for e in people:
-        rec = {idf: e, attr: term_flag(texts.get(e, []), terms, exclude), "_chunks": len(texts.get(e, []))}
+        rec = {idf: e, attr: term_flag(texts.get(e, []), terms, exclude, context), "_chunks": len(texts.get(e, []))}
         if cfg["homogeneity_attr"] != attr and cfg["homogeneity_attr"] in cfg["storage"].get("values", {}):
             rule = cfg["storage"]["values"][cfg["homogeneity_attr"]]
             rec[cfg["homogeneity_attr"]] = read_value(rule, texts.get(e, [])) if rule["type"] == "flag" else None
@@ -91,10 +112,14 @@ def fetch_by_terms(filters, dataset, attr, terms, exclude=()):
     return records
 
 
-def fetch(filters, dataset, attr=None, per_person=None, terms=None, exclude=None):
+def fetch(filters, dataset, attr=None, per_person=None, terms=None, exclude=None, context=None):
     """Return one record per unit: {id_field, <attr>, <homogeneity attr>, ..., "_chunks": n}."""
     if terms:
-        return fetch_by_terms(filters, dataset, attr, terms, exclude or ())
+        import utils
+        rule = utils.DATASETS[dataset]["storage"].get("values", {}).get(attr, {})
+        merge = lambda mine, known: list(dict.fromkeys([x.lower() for x in list(mine or ()) + known]))  # noqa: E731
+        return fetch_by_terms(filters, dataset, attr, [t.lower() for t in terms],
+                              merge(exclude, rule.get("exclude", [])), merge(context, rule.get("context", [])))
     import utils  # lazy: utils imports this module
     cfg = utils.DATASETS[dataset]
     st, idf, table = cfg["storage"], cfg["id_field"], cfg["table"]

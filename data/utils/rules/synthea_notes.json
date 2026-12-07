@@ -7,13 +7,46 @@
       "type": "flag",
       "pattern": "diabetes mellitus|type ii diabetes",
       "search": "diabetes mellitus type 2",
-      "keyword": true
+      "keyword": true,
+      "exclude": [
+        "prediabetes",
+        "screening test for diabetes",
+        "diabetes self management plan"
+      ],
+      "context": [
+        "denies",
+        "no history of",
+        "negative for",
+        "family history",
+        "mother",
+        "father",
+        "sister",
+        "brother",
+        "rule out",
+        "ruled out",
+        "possible",
+        "borderline"
+      ]
     },
     "hypertension": {
       "type": "flag",
       "pattern": "hypertension",
       "search": "essential hypertension",
-      "keyword": true
+      "keyword": true,
+      "context": [
+        "denies",
+        "no history of",
+        "negative for",
+        "family history",
+        "mother",
+        "father",
+        "sister",
+        "brother",
+        "rule out",
+        "ruled out",
+        "possible",
+        "borderline"
+      ]
     },
     "age": {
       "type": "number",
@@ -74,5 +107,20 @@
       "widows": "widowed",
       "widowers": "widowed"
     }
+  },
+  "keywords": {
+    "age": [
+      "age",
+      "old",
+      "young"
+    ],
+    "diabetes": [
+      "diabetes",
+      "diabetic"
+    ],
+    "hypertension": [
+      "hypertension",
+      "blood pressure"
+    ]
   }
 }

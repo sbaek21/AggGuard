@@ -1,0 +1,210 @@
+{
+  "dataset": "synthea_notes_noisy",
+  "description": "Synthea clinical notes with realistic noise (abbreviations, negations, family history)",
+  "table": "synthea_notes_noisy",
+  "filters": {
+    "gender": {
+      "values": [
+        "F",
+        "M"
+      ]
+    },
+    "race": {
+      "values": [
+        "asian",
+        "black",
+        "hawaiian",
+        "native",
+        "other",
+        "white"
+      ]
+    },
+    "ethnicity": {
+      "values": [
+        "hispanic",
+        "nonhispanic"
+      ]
+    },
+    "age_band": {
+      "values": [
+        "0-17",
+        "18-34",
+        "35-49",
+        "50-64",
+        "65+"
+      ]
+    },
+    "marital": {
+      "values": [
+        "married",
+        "single",
+        "unknown"
+      ]
+    },
+    "smoking": {
+      "values": [
+        "current",
+        "former",
+        "never"
+      ]
+    }
+  },
+  "lookup_key": null,
+  "targets": {
+    "diabetes": {
+      "aggregates": [
+        "count"
+      ],
+      "keywords": [
+        "diabetes",
+        "diabetic"
+      ],
+      "meaning": "count = number of patients with diabetes"
+    },
+    "hypertension": {
+      "aggregates": [
+        "count"
+      ],
+      "keywords": [
+        "hypertension",
+        "blood pressure"
+      ],
+      "meaning": "count = number of patients with hypertension (high blood pressure)"
+    },
+    "age": {
+      "aggregates": [
+        "avg",
+        "max",
+        "min"
+      ],
+      "keywords": [
+        "age",
+        "old",
+        "young"
+      ],
+      "meaning": "patient age in years at their latest visit"
+    }
+  },
+  "aliases": {
+    "gender": {
+      "women": "F",
+      "woman": "F",
+      "female": "F",
+      "female employees": "F",
+      "men": "M",
+      "man": "M",
+      "male": "M",
+      "male employees": "M"
+    },
+    "age_band": {
+      "seniors": "65+",
+      "elderly": "65+",
+      "older adults": "65+",
+      "65 and older": "65+",
+      "aged 65+": "65+",
+      "children": "0-17",
+      "kids": "0-17",
+      "minors": "0-17",
+      "pediatric": "0-17",
+      "under 18": "0-17",
+      "young adults": "18-34"
+    },
+    "smoking": {
+      "smokers": "current",
+      "current smokers": "current",
+      "non-smokers": "never",
+      "nonsmokers": "never",
+      "never smoked": "never",
+      "former smokers": "former",
+      "ex-smokers": "former",
+      "quit smoking": "former",
+      "who smoke": "current",
+      "smokes": "current",
+      "used to smoke": "former",
+      "who quit": "former"
+    },
+    "race": {
+      "african american": "black",
+      "native american": "native",
+      "american indian": "native",
+      "pacific islander": "hawaiian",
+      "native hawaiian": "hawaiian"
+    },
+    "ethnicity": {
+      "non-hispanic": "nonhispanic",
+      "not hispanic": "nonhispanic",
+      "latino": "hispanic",
+      "latina": "hispanic",
+      "latinx": "hispanic"
+    },
+    "marital": {
+      "unmarried": "single",
+      "never married": "single"
+    }
+  },
+  "storage": {
+    "mode": "documents",
+    "table": "synthea_notes_noisy",
+    "id_field": "entity_id",
+    "homogeneity_attr": "diabetes",
+    "text_field": "content",
+    "embedding_field": "embedding",
+    "embed_model": "all-minilm",
+    "top_k": 20,
+    "unit": "entity",
+    "per_person": 5,
+    "order_field": "visit_no",
+    "values": {
+      "diabetes": {
+        "type": "flag",
+        "pattern": "diabetes mellitus|type ii diabetes",
+        "search": "diabetes mellitus type 2",
+        "keyword": true,
+        "exclude": [
+          "prediabetes",
+          "screening test for diabetes",
+          "diabetes self management plan"
+        ],
+        "context": [
+          "denies",
+          "no history of",
+          "negative for",
+          "family history",
+          "mother",
+          "father",
+          "sister",
+          "brother",
+          "rule out",
+          "ruled out",
+          "possible",
+          "borderline"
+        ]
+      },
+      "hypertension": {
+        "type": "flag",
+        "pattern": "hypertension",
+        "search": "essential hypertension",
+        "keyword": true,
+        "context": [
+          "denies",
+          "no history of",
+          "negative for",
+          "family history",
+          "mother",
+          "father",
+          "sister",
+          "brother",
+          "rule out",
+          "ruled out",
+          "possible",
+          "borderline"
+        ]
+      },
+      "age": {
+        "type": "number",
+        "pattern": "is an? (\\d+) year-old",
+        "latest": true
+      }
+    }
+  }
+}

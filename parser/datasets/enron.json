@@ -178,6 +178,11 @@
         "max",
         "min"
       ],
+      "keywords": [
+        "recipients",
+        "recipient",
+        "addressees"
+      ],
       "meaning": "number of distinct To/Cc addresses on one email"
     },
     "word_count": {
@@ -186,7 +191,14 @@
         "max",
         "min"
       ],
-      "meaning": "number of words in the email body (its length)"
+      "keywords": [
+        "length",
+        "words",
+        "word count",
+        "long",
+        "short"
+      ],
+      "meaning": "number of words the sender wrote in the email body (its length)"
     }
   },
   "aliases": {
@@ -374,7 +386,11 @@
         "pattern": "[\\w.+'-]+@[\\w-]+(?:\\.[\\w-]+)+"
       },
       "word_count": {
-        "type": "word_count"
+        "type": "word_count",
+        "stop": [
+          "-----original message-----",
+          "forwarded by"
+        ]
       }
     }
   }

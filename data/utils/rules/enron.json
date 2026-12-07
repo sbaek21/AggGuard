@@ -1,20 +1,63 @@
 {
   "unit": "row",
   "values": {
-    "recipients": {"type": "count_unique", "lines": "^(?:To|Cc): (.*)$", "pattern": "[\\w.+'-]+@[\\w-]+(?:\\.[\\w-]+)+"},
-    "word_count": {"type": "word_count"}
+    "recipients": {
+      "type": "count_unique",
+      "lines": "^(?:To|Cc): (.*)$",
+      "pattern": "[\\w.+'-]+@[\\w-]+(?:\\.[\\w-]+)+"
+    },
+    "word_count": {
+      "type": "word_count",
+      "stop": [
+        "-----original message-----",
+        "forwarded by"
+      ]
+    }
   },
   "meanings": {
     "recipients": "number of distinct To/Cc addresses on one email",
-    "word_count": "number of words in the email body (its length)"
+    "word_count": "number of words the sender wrote in the email body (its length)"
   },
   "aliases": {
-    "is_reply": {"replies": "yes", "reply emails": "yes", "responses": "yes",
-                 "original emails": "no", "new emails": "no", "new threads": "no"},
-    "custodian": {"kenneth lay": "lay-k", "ken lay": "lay-k", "jeff skilling": "skilling-j",
-                  "jeffrey skilling": "skilling-j", "vince kaminski": "kaminski-v", "jeff dasovich": "dasovich-j",
-                  "steven kean": "kean-s", "sally beck": "beck-s", "phillip allen": "allen-p", "john arnold": "arnold-j",
-                  "louise kitchen": "kitchen-l", "mark taylor": "taylor-m", "sara shackleton": "shackleton-s",
-                  "tana jones": "jones-t", "kay mann": "mann-k", "chris germany": "germany-c"}
+    "is_reply": {
+      "replies": "yes",
+      "reply emails": "yes",
+      "responses": "yes",
+      "original emails": "no",
+      "new emails": "no",
+      "new threads": "no"
+    },
+    "custodian": {
+      "kenneth lay": "lay-k",
+      "ken lay": "lay-k",
+      "jeff skilling": "skilling-j",
+      "jeffrey skilling": "skilling-j",
+      "vince kaminski": "kaminski-v",
+      "jeff dasovich": "dasovich-j",
+      "steven kean": "kean-s",
+      "sally beck": "beck-s",
+      "phillip allen": "allen-p",
+      "john arnold": "arnold-j",
+      "louise kitchen": "kitchen-l",
+      "mark taylor": "taylor-m",
+      "sara shackleton": "shackleton-s",
+      "tana jones": "jones-t",
+      "kay mann": "mann-k",
+      "chris germany": "germany-c"
+    }
+  },
+  "keywords": {
+    "recipients": [
+      "recipients",
+      "recipient",
+      "addressees"
+    ],
+    "word_count": [
+      "length",
+      "words",
+      "word count",
+      "long",
+      "short"
+    ]
   }
 }

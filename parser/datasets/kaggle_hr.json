@@ -151,14 +151,27 @@
         "avg",
         "max",
         "min"
-      ]
+      ],
+      "keywords": [
+        "salary",
+        "pay",
+        "paid",
+        "earn",
+        "compensation"
+      ],
+      "meaning": "annual salary in dollars"
     },
     "absences": {
       "aggregates": [
         "avg",
         "max",
         "min"
-      ]
+      ],
+      "keywords": [
+        "absences",
+        "absent"
+      ],
+      "meaning": "number of absences of an employee"
     }
   },
   "aliases": {

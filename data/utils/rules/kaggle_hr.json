@@ -1,0 +1,19 @@
+{
+  "meanings": {
+    "salary": "annual salary in dollars",
+    "absences": "number of absences of an employee"
+  },
+  "keywords": {
+    "salary": [
+      "salary",
+      "pay",
+      "paid",
+      "earn",
+      "compensation"
+    ],
+    "absences": [
+      "absences",
+      "absent"
+    ]
+  }
+}

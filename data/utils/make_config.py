@@ -101,12 +101,15 @@ def main():
             if col in filters:
                 ok = {k: v for k, v in m.items() if v in filters[col]["values"]}
                 aliases.setdefault(col, {}).update(ok)
+        for t, words in rules.pop("keywords", {}).items():
+            if t in targets:
+                targets[t]["keywords"] = words
         for t, meaning in rules.pop("meanings", {}).items():
             if t in targets:
                 targets[t]["meaning"] = meaning
         cfg["storage"].update(rules)
         missing = [t for t in targets if t not in cfg["storage"].get("values", {})]
-        if missing:
+        if missing and a.mode == "documents":
             raise SystemExit(f"--rules has no rule for target(s): {missing}")
     out = os.path.join(ROOT, "parser", "datasets", f"{a.name}.json")
     with open(out, "w") as f:

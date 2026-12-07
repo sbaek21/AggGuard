@@ -55,11 +55,19 @@
       "aggregates": [
         "count"
       ],
+      "keywords": [
+        "diabetes",
+        "diabetic"
+      ],
       "meaning": "count = number of patients with diabetes"
     },
     "hypertension": {
       "aggregates": [
         "count"
+      ],
+      "keywords": [
+        "hypertension",
+        "blood pressure"
       ],
       "meaning": "count = number of patients with hypertension (high blood pressure)"
     },
@@ -68,6 +76,11 @@
         "avg",
         "max",
         "min"
+      ],
+      "keywords": [
+        "age",
+        "old",
+        "young"
       ],
       "meaning": "patient age in years at their latest visit"
     }
@@ -146,13 +159,46 @@
         "type": "flag",
         "pattern": "diabetes mellitus|type ii diabetes",
         "search": "diabetes mellitus type 2",
-        "keyword": true
+        "keyword": true,
+        "exclude": [
+          "prediabetes",
+          "screening test for diabetes",
+          "diabetes self management plan"
+        ],
+        "context": [
+          "denies",
+          "no history of",
+          "negative for",
+          "family history",
+          "mother",
+          "father",
+          "sister",
+          "brother",
+          "rule out",
+          "ruled out",
+          "possible",
+          "borderline"
+        ]
       },
       "hypertension": {
         "type": "flag",
         "pattern": "hypertension",
         "search": "essential hypertension",
-        "keyword": true
+        "keyword": true,
+        "context": [
+          "denies",
+          "no history of",
+          "negative for",
+          "family history",
+          "mother",
+          "father",
+          "sister",
+          "brother",
+          "rule out",
+          "ruled out",
+          "possible",
+          "borderline"
+        ]
       },
       "age": {
         "type": "number",

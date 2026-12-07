@@ -76,8 +76,10 @@ def build_system_prompt(cfg):
     lines += [
         "",
         "AGGREGATE WORDING: avg = average, mean, typical, on average, avg; "
-        "max = highest, top, biggest, largest, most, oldest, maximum; "
-        "min = lowest, smallest, least, youngest, minimum.",
+        "max = highest, top, biggest, largest, most, oldest, longest, greatest, maximum; "
+        "min = lowest, smallest, least, fewest, youngest, shortest, minimum. "
+        "'The most X', 'the fewest X', 'the longest', 'the shortest' of an attribute are max/min of that "
+        "attribute: never a headcount, never unsupported.",
         "",
         "RULES:",
         "- DEFAULT: answer with status ok. Questions like 'average X in Y', 'how many people in Y are on leave', "
@@ -110,8 +112,10 @@ def build_system_prompt(cfg):
             "found in the text), ALSO return \"terms\": up to 8 short phrases exactly as the documents would write "
             "that fact, including synonyms, subtypes and complications (for example 'diabetes mellitus', 'type 2 "
             "diabetes', 'due to type 2 diabetes'), and \"exclude\": phrases that contain those words but do NOT "
-            "mean the person has it (for example 'prediabetes', 'screening test for diabetes', 'family history of'). "
-            "Lowercase. Other attributes get no terms.",
+            "mean the person has it (for example 'prediabetes', 'screening test for diabetes'), and \"context\": "
+            "cue words that, in the same sentence, mean it does not apply to this person (negation, family members, "
+            "uncertainty: 'denies', 'no history of', 'family history', 'mother', 'rule out', 'possible'). "
+            "Include common abbreviations in terms (for example 't2dm', 'htn'). Lowercase. Other attributes get no terms.",
             "",
             refusal,
         ]
@@ -242,7 +246,7 @@ def normalize(raw, cfg):
         raise NormError("schema", f"{lk} filter is only for lookup")
     out = {"status": "ok", "aggregate": agg, "attribute": attr, "filters": filters}
     if attr in _flag_attrs(cfg):
-        for key in ("terms", "exclude"):
+        for key in ("terms", "exclude", "context"):
             vals = _clean_terms(raw.get(key))
             if vals:
                 out[key] = vals
@@ -399,25 +403,75 @@ def plan_terms(attr, cfg, client):
     msgs = [
         {"role": "system", "content": (
             "You plan a keyword search over free-text documents. Given a fact to look for, reply with JSON only: "
-            '{"terms": [...], "exclude": [...]}. "terms": up to 8 short lowercase phrases exactly as the documents '
-            "would write the fact, including synonyms, subtypes and complications. \"exclude\": lowercase phrases "
-            "that contain the same words but do NOT mean the person has it (screening tests, pre-conditions, "
-            "family history, care plans).")},
+            '{"terms": [...], "exclude": [...], "context": [...]}. "terms": up to 10 short lowercase phrases as '
+            "the documents would write the fact, including synonyms, subtypes, complications, common abbreviations "
+            "and misspellings. \"exclude\": lowercase phrases that contain the same words but are something else "
+            "(screening tests, pre-conditions, care plans). \"context\": lowercase cue words that, in the SAME "
+            "sentence, mean the fact does not apply to this person: negation, family members, uncertainty.")},
         {"role": "user", "content": "Documents: clinical visit notes. Fact: hypertension (high blood pressure)."},
         {"role": "assistant", "content": json.dumps({
-            "terms": ["hypertension", "essential hypertension", "high blood pressure", "hypertensive"],
-            "exclude": ["screening for hypertension", "family history of hypertension"]})},
+            "terms": ["hypertension", "essential hypertension", "high blood pressure", "hypertensive", "htn",
+                      "high bp", "hypertention"],
+            "exclude": ["screening for hypertension", "blood pressure check"],
+            "context": ["denies", "no history of", "negative for", "family history", "mother", "father", "sister",
+                        "brother", "rule out", "ruled out", "possible", "borderline"]})},
         {"role": "user", "content": f"Documents: {cfg.get('description') or cfg['dataset']}. Fact: {attr} ({meaning})."},
     ]
     try:
         raw = json.loads(client.chat(msgs))
-        out = {k: _clean_terms(raw.get(k)) for k in ("terms", "exclude")}
+        out = {k: _clean_terms(raw.get(k)) for k in ("terms", "exclude", "context")}
     except Exception:          # no usable reply: retrieval falls back to the dataset's rule
         out = {"terms": [], "exclude": []}
     out = {k: v for k, v in out.items() if v}
     if out.get("terms"):
         _TERM_CACHE[key] = out
     return out
+
+
+_AGG_WORDS = {
+    "avg": ["average", "mean", "typical", "on average"],
+    "max": ["highest", "maximum", "most", "longest", "largest", "biggest", "top", "oldest", "greatest"],
+    "min": ["lowest", "minimum", "fewest", "least", "shortest", "smallest", "youngest"],
+}
+_NOT_CONFIRMED = {"headcount_not_supported", "unsupported_aggregate", "negation_filter", "range_filter",
+                  "or_filter", "unknown_attribute"}   # refusals the deterministic prechecks did not confirm
+
+
+def _clear_request(question, cfg):
+    """(aggregate, attribute) if the question plainly names exactly one aggregate word and one attribute."""
+    q = question.lower()
+    if re.match(r"\s*(who|which)\b", q) or re.search(r"\b(or|except|excluding|not|without|and)\b", q):
+        return None
+    aggs = {a for a, words in _AGG_WORDS.items() if any(re.search(rf"\b{re.escape(w)}\b", q) for w in words)}
+    attrs = {t for t, spec in cfg["targets"].items()
+             if any(re.search(rf"\b{re.escape(n)}", q) for n in [t.replace("_", " ")] + spec.get("keywords", []))}
+    if len(aggs) == 1 and len(attrs) == 1:
+        agg, attr = aggs.pop(), attrs.pop()
+        if agg in cfg["targets"][attr]["aggregates"]:
+            return agg, attr
+    return None
+
+
+def _recheck(result, question, cfg, msgs, text, client):
+    """The model refused a question that plainly asks for max/min/avg of one attribute: ask once more,
+    with the aggregate and attribute filled in so only the filters are left to the model."""
+    if result.get("status") != "unsupported" or result.get("reason") not in _NOT_CONFIRMED:
+        return result
+    clear = _clear_request(question, cfg)
+    if not clear:
+        return result
+    agg, attr = clear
+    skeleton = json.dumps({"status": "ok", "aggregate": agg, "attribute": attr, "filters": {"...": "..."}})
+    hint = (f"That refusal is wrong: the question asks for the {agg} of {attr} for a group, which is supported. "
+            f"Reply with this JSON, replacing the filters with the field values the user named (or {{}} for "
+            f"everyone): {skeleton}")
+    try:
+        raw = json.loads(client.chat(msgs + [{"role": "assistant", "content": text},
+                                             {"role": "user", "content": hint}]))
+        again = normalize(raw, cfg)
+    except Exception:
+        return result
+    return again if again.get("status") == "ok" else result
 
 
 def parse(question, dataset, history=None, client=None, max_retries=1):
@@ -434,6 +488,7 @@ def parse(question, dataset, history=None, client=None, max_retries=1):
         try:
             raw = json.loads(text)
             result = normalize(raw, cfg)
+            result = _recheck(result, question, cfg, msgs, text, client)
             bad = ungrounded_filters(result, question, history, cfg) if result["status"] == "ok" else []
             if not bad:
                 if result["status"] == "ok" and result["attribute"] in _flag_attrs(cfg) and "terms" not in result:
