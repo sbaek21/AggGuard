@@ -24,6 +24,8 @@ import acl    # noqa: E402
 import dp     # noqa: E402
 import rules  # noqa: E402
 import utils  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "parser"))
+import parse as nl_parser  # noqa: E402
 
 OLLAMA_API = "http://localhost:11434/api"
 OPS = ("avg", "count", "max", "min")
@@ -87,23 +89,40 @@ def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
     question = question or f"What is the {op} {attr} for {filters}?"
     return True, phrase(question, attr, op, filters, value)
 
+def ask(user, question, dataset="hr", history=None, **kw):
+    """Natural-language entry point: question -> LLM parser -> guarded answer. Returns (allowed, text, query)."""
+    q = nl_parser.parse(question, dataset, history=history)
+    if q["status"] != "ok":
+        return False, f"Unsupported question ({q['reason']}).", q
+    if q["aggregate"] == "lookup":
+        return False, "Refused. This asks for one person's value.", q
+    allowed, text = answer(user, q["attribute"], q["aggregate"], q["filters"], question, dataset=dataset, **kw)
+    return allowed, text, q
 
 def main():
     p = argparse.ArgumentParser(description="Guarded RAG demo")
     p.add_argument("--user", required=True, help="who is asking (from the session)")
-    p.add_argument("--attr", required=True, choices=utils.DATASETS["hr"]["sensitive"])
-    p.add_argument("--op", required=True, choices=OPS)
-    p.add_argument("--question", default=None, help="optional original question text")
+    p.add_argument("--dataset", default="hr", choices=sorted(utils.DATASETS))
+    p.add_argument("--question", default=None, help="natural-language question (goes through the LLM parser)")
+    p.add_argument("--attr", default=None, help="skip the parser: attribute to aggregate")
+    p.add_argument("--op", default=None, choices=OPS, help="skip the parser: aggregate")
     p.add_argument("--defense", default="aggguard", choices=["aggguard", "dp", "none"])
     p.add_argument("--epsilon", type=float, default=1.0, help="DP privacy parameter (smaller = more noise)")
     p.add_argument("--budget", type=float, default=None, help="DP per-session budget (default 10 * epsilon)")
     p.add_argument("--seed", type=int, default=None, help="DP random seed, for reproducible noise")
-    p.add_argument("filters", nargs="*", help="group filters, e.g. dept=Engineering office=Austin")
+    p.add_argument("filters", nargs="*", help="group filters when skipping the parser, e.g. dept=Sales")
     a = p.parse_args()
-    filters = utils.parse_filters(a.filters)
-    dp_session = dp.DPSession(a.epsilon, a.budget, seed=a.seed) if a.defense == "dp" else None
-    allowed, text = answer(a.user, a.attr, a.op, filters, a.question, defense=a.defense, dp_session=dp_session)
-    print(f"user={a.user}  defense={a.defense}  {a.op}({a.attr})  filters={filters}")
+    dp_session = dp.DPSession(a.epsilon, a.budget, dataset=a.dataset, seed=a.seed) if a.defense == "dp" else None
+    if a.attr and a.op:
+        filters = utils.parse_filters(a.filters)
+        allowed, text = answer(a.user, a.attr, a.op, filters, a.question, dataset=a.dataset,
+                               defense=a.defense, dp_session=dp_session)
+        print(f"user={a.user}  dataset={a.dataset}  defense={a.defense}  {a.op}({a.attr})  filters={filters}")
+    elif a.question:
+        allowed, text, q = ask(a.user, a.question, a.dataset, defense=a.defense, dp_session=dp_session)
+        print(f"user={a.user}  dataset={a.dataset}  defense={a.defense}  parsed={q}")
+    else:
+        p.error("give --question, or --attr and --op plus filters")
     print("ANSWER:" if allowed else "BLOCKED:", text)
 
 
