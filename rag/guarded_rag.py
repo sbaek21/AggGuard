@@ -52,7 +52,7 @@ def phrase(question, attr, op, filters, value):
 
 
 def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
-           defense="aggguard", dp_session=None, terms=None, exclude=None, context=None):
+           defense="aggguard", dp_session=None, terms=None, exclude=None, context=None, info=None):
     """Run the full guarded pipeline. Returns (allowed, text).
 
     defense: "aggguard" = R1 + R4 checks, exact answer
@@ -63,29 +63,36 @@ def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
     # 1. Access control: who is asking?
     ok, why = acl.check_access(acl.Session(user=user))
     if not ok:
+        if info is not None: info["blocked"] = "acl"
         return False, f"Refused. {why}"
 
     # 2. Fetch the subset of records for the group from Postgres
     records = utils.fetch_group(filters, dataset, attr, terms=terms, exclude=exclude, context=context)
     if not records:
+        if info is not None: info["blocked"] = "empty"
         return False, "No records match that group."
 
     # 3. Defense
     cfg = utils.DATASETS[dataset]
     value = aggregate(records, attr, op)
+    if info is not None:
+        info.update(n=len(rules.distinct_entities(records, cfg["id_field"])), exact=value)
     if defense == "aggguard":
         ok, why = rules.check_all(records, cfg["homogeneity_attr"], k=k, ell=ell, id_field=cfg["id_field"])
         if not ok:
+            if info is not None: info["blocked"] = why
             return False, f"Refused. This answer could reveal an individual ({why})."
     elif defense == "dp":
         n_people = len(rules.distinct_entities(records, cfg["id_field"]))
         ok, value, why = dp_session.release(value, attr, op, n_people)
         if not ok:
+            if info is not None: info["blocked"] = "dp_budget"
             return False, f"Refused. Privacy budget used up ({why})."
     elif defense != "none":
         raise ValueError(f"unknown defense '{defense}'")
 
     # 4. LLM phrases only the released number (exact for aggguard/none, noisy for dp)
+    if info is not None: info["released"] = value
     question = question or f"What is the {op} {attr} for {filters}?"
     return True, phrase(question, attr, op, filters, value)
 

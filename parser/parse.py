@@ -373,6 +373,27 @@ def _value_named(question, field, value, cfg):
         base = _phrase_re(p)[:-len(r"(?![A-Za-z0-9])")]  # allow a plural: Husbands, Doctorates
         if re.search(base + r"(?:s|es)?(?![A-Za-z0-9])", question, flags=re.I):
             return True
+    return any(_typo_match(question, p) for p in phrases)
+
+
+def _typo_match(question, phrase, cutoff=0.8, min_len=5):
+    """The phrase appears in the question with a small typo: 'Autsin' ~ Austin, 'Software Enginering'.
+    Words shorter than min_len must match exactly, so short values (F, T00, NYC) never match loosely."""
+    want = re.findall(r"[a-z0-9]+", str(phrase).lower())
+    words = re.findall(r"[a-z0-9]+", question.lower())
+    if not want or not words:
+        return False
+    for i in range(len(words) - len(want) + 1):
+        window = words[i:i + len(want)]
+        ok = True
+        for w, got in zip(want, window):
+            if w == got or (got.endswith("s") and w == got[:-1]):
+                continue
+            if len(w) < min_len or difflib.SequenceMatcher(None, w, got).ratio() < cutoff:
+                ok = False
+                break
+        if ok:
+            return True
     return False
 
 

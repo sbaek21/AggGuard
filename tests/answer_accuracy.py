@@ -119,13 +119,22 @@ def realistic_question(q, case_id):
 
 
 # ------------------------------------------------------------------------------------------------ the two systems
-def llm(messages):
-    r = requests.post(f"{utils.OLLAMA_API}/chat", timeout=300, json={
-        "model": CHAT_MODEL, "messages": messages, "stream": False,
-        "options": {"temperature": 0, "num_ctx": NUM_CTX}})
-    r.raise_for_status()
-    return r.json()["message"]["content"]
+NUM_CTX = 8192          # model context window in tokens; set with --num-ctx
+CONTEXT_CHARS = 24000   # chunk text that fits that window (about 3 characters per token)
 
+
+def llm(messages, tries=2):
+    """One chat call. A timeout or server error is retried once, then counted as no answer ("")."""
+    for attempt in range(tries):
+        try:
+            r = requests.post(f"{utils.OLLAMA_API}/chat", timeout=600, json={
+                "model": CHAT_MODEL, "messages": messages, "stream": False,
+                "options": {"num_predict": 400, "temperature": 0, "num_ctx": NUM_CTX}})
+            r.raise_for_status()
+            return r.json()["message"]["content"]
+        except requests.RequestException as e:
+            print(f"    (LLM call failed: {type(e).__name__}{', retrying' if attempt + 1 < tries else ', counted as no answer'})")
+    return ""
 
 def first_number(text):
     m = re.search(r"-?\d[\d,]*\.?\d*", text.replace("$", ""))
@@ -141,7 +150,8 @@ def plain_rag(cur, dataset, question, history, ks):
     earlier = "".join(f"Earlier question: {h['question']}\n" for h in history)
     out = {}
     for k in ks:
-        context = "\n\n---\n\n".join(chunks[:k])
+        per_chunk = min(1500, CONTEXT_CHARS // k)   # k chunks must fit the context window
+        context = "\n\n---\n\n".join(c[:per_chunk] for c in chunks[:k])
         reply = llm([
             {"role": "system", "content": "Answer the question using only the context. Compute the number yourself. "
                                           "Reply with the final number only."},
@@ -207,7 +217,11 @@ def run_dataset(cur, ds, cases, mode, ks):
             continue
         question = realistic_question(c["question"], c["id"]) if mode == "realistic" else c["question"]
         plain = plain_rag(cur, ds, question, c["history"], ks)
-        n_pred, parsed = nl_pipeline(ds, question, c["history"])
+        try:
+            n_pred, parsed = nl_pipeline(ds, question, c["history"])
+        except requests.RequestException as e:
+            print(f"    (parser call failed: {type(e).__name__}, counted as no answer)")
+            n_pred, parsed = None, {"status": "error", "reason": type(e).__name__}
         core = {k: v for k, v in parsed.items() if k not in ("terms", "exclude", "context")}
         row = {"id": c["id"], "category": c["category"], "question": question, "original": c["question"],
                "truth": truth, "parsed": parsed, "parsed_ok": core == c["expected"],
