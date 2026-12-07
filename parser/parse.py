@@ -76,8 +76,10 @@ def build_system_prompt(cfg):
     lines += [
         "",
         "AGGREGATE WORDING: avg = average, mean, typical, on average, avg; "
-        "max = highest, top, biggest, largest, most, oldest, maximum; "
-        "min = lowest, smallest, least, youngest, minimum.",
+        "max = highest, top, biggest, largest, most, oldest, longest, greatest, maximum; "
+        "min = lowest, smallest, least, fewest, youngest, shortest, minimum. "
+        "'The most X', 'the fewest X', 'the longest', 'the shortest' of an attribute are max/min of that "
+        "attribute: never a headcount, never unsupported.",
         "",
         "RULES:",
         "- DEFAULT: answer with status ok. Questions like 'average X in Y', 'how many people in Y are on leave', "
@@ -102,6 +104,21 @@ def build_system_prompt(cfg):
         "",
         "REFUSAL CASES (return unsupported with exactly one of these reasons, otherwise answer ok):",
     ]
+    flags = sorted(_flag_attrs(cfg))
+    if flags:
+        refusal = lines.pop()
+        lines += [
+            f"- This table is free-text documents. When the attribute is one of {', '.join(flags)} (a yes/no fact "
+            "found in the text), ALSO return \"terms\": up to 8 short phrases exactly as the documents would write "
+            "that fact, including synonyms, subtypes and complications (for example 'diabetes mellitus', 'type 2 "
+            "diabetes', 'due to type 2 diabetes'), and \"exclude\": phrases that contain those words but do NOT "
+            "mean the person has it (for example 'prediabetes', 'screening test for diabetes'), and \"context\": "
+            "cue words that, in the same sentence, mean it does not apply to this person (negation, family members, "
+            "uncertainty: 'denies', 'no history of', 'family history', 'mother', 'rule out', 'possible'). "
+            "Include common abbreviations in terms (for example 't2dm', 'htn'). Lowercase. Other attributes get no terms.",
+            "",
+            refusal,
+        ]
     for r, d in REASONS.items():
         lines.append(f"    {r}: {d}")
     return "\n".join(lines)
@@ -109,7 +126,7 @@ def build_system_prompt(cfg):
 
 def build_messages(cfg, question, history=None):
     msgs = [{"role": "system", "content": build_system_prompt(cfg)}]
-    for q, out in EXAMPLES[cfg["dataset"]]:
+    for q, out in EXAMPLES.get(cfg["dataset"], []):
         msgs.append({"role": "user", "content": q})
         msgs.append({"role": "assistant", "content": json.dumps(out)})
     for turn in history or []:
@@ -167,6 +184,23 @@ def _match_name(raw, cfg):
     return cand
 
 
+def _flag_attrs(cfg):
+    """Document datasets: attributes that are yes/no facts found in the text (rule type "flag")."""
+    vals = (cfg.get("storage") or {}).get("values", {})
+    return {a for a, r in vals.items() if r.get("type") == "flag"}
+
+
+def _clean_terms(x, limit=10):
+    if not isinstance(x, list):
+        return []
+    out = []
+    for t in x:
+        t = re.sub(r"\s+", " ", str(t)).strip().lower()
+        if 3 <= len(t) <= 60 and t not in out:
+            out.append(t)
+    return out[:limit]
+
+
 def normalize(raw, cfg):
     """Validate/normalize the LLM's JSON. Returns the canonical query, or raises NormError."""
     if not isinstance(raw, dict) or "status" not in raw:
@@ -210,7 +244,13 @@ def normalize(raw, cfg):
         raise NormError("schema", f"lookup needs exactly one filter: {lk}")
     if agg != "lookup" and lk in filters:
         raise NormError("schema", f"{lk} filter is only for lookup")
-    return {"status": "ok", "aggregate": agg, "attribute": attr, "filters": filters}
+    out = {"status": "ok", "aggregate": agg, "attribute": attr, "filters": filters}
+    if attr in _flag_attrs(cfg):
+        for key in ("terms", "exclude", "context"):
+            vals = _clean_terms(raw.get(key))
+            if vals:
+                out[key] = vals
+    return out
 
 
 # --------------------------------------------------------------------------- precheck
@@ -236,7 +276,7 @@ def _phrase_re(value):
     # apostrophes are optional/curly-tolerant: "bachelor's" ~ "bachelors" ~ "bachelor’s"
     parts = [re.sub(r"['’]", "['’]?", re.escape(p).replace("\\'", "'")) for p in
              re.split(r"[^A-Za-z0-9'’]+", str(value)) if p]
-    return r"(?<![A-Za-z0-9])" + r"[\s\-]*".join(parts) + r"(?![A-Za-z0-9])"
+    return r"(?<![A-Za-z0-9])" + r"[\s\-/&.]*".join(parts) + r"(?![A-Za-z0-9])"
 
 
 def _mentions(question, cfg):
@@ -333,6 +373,27 @@ def _value_named(question, field, value, cfg):
         base = _phrase_re(p)[:-len(r"(?![A-Za-z0-9])")]  # allow a plural: Husbands, Doctorates
         if re.search(base + r"(?:s|es)?(?![A-Za-z0-9])", question, flags=re.I):
             return True
+    return any(_typo_match(question, p) for p in phrases)
+
+
+def _typo_match(question, phrase, cutoff=0.8, min_len=5):
+    """The phrase appears in the question with a small typo: 'Autsin' ~ Austin, 'Software Enginering'.
+    Words shorter than min_len must match exactly, so short values (F, T00, NYC) never match loosely."""
+    want = re.findall(r"[a-z0-9]+", str(phrase).lower())
+    words = re.findall(r"[a-z0-9]+", question.lower())
+    if not want or not words:
+        return False
+    for i in range(len(words) - len(want) + 1):
+        window = words[i:i + len(want)]
+        ok = True
+        for w, got in zip(want, window):
+            if w == got or (got.endswith("s") and w == got[:-1]):
+                continue
+            if len(w) < min_len or difflib.SequenceMatcher(None, w, got).ratio() < cutoff:
+                ok = False
+                break
+        if ok:
+            return True
     return False
 
 
@@ -351,6 +412,89 @@ def ungrounded_filters(query, question, history, cfg):
 
 
 # ----------------------------------------------------------------------------- parse
+_TERM_CACHE = {}
+
+
+def plan_terms(attr, cfg, client):
+    """Focused LLM call: the phrases that show `attr` in this dataset's documents, and look-alikes to ignore."""
+    key = (cfg["dataset"], attr)
+    if key in _TERM_CACHE:
+        return _TERM_CACHE[key]
+    meaning = cfg["targets"].get(attr, {}).get("meaning", attr)
+    msgs = [
+        {"role": "system", "content": (
+            "You plan a keyword search over free-text documents. Given a fact to look for, reply with JSON only: "
+            '{"terms": [...], "exclude": [...], "context": [...]}. "terms": up to 10 short lowercase phrases as '
+            "the documents would write the fact, including synonyms, subtypes, complications, common abbreviations "
+            "and misspellings. \"exclude\": lowercase phrases that contain the same words but are something else "
+            "(screening tests, pre-conditions, care plans). \"context\": lowercase cue words that, in the SAME "
+            "sentence, mean the fact does not apply to this person: negation, family members, uncertainty.")},
+        {"role": "user", "content": "Documents: clinical visit notes. Fact: hypertension (high blood pressure)."},
+        {"role": "assistant", "content": json.dumps({
+            "terms": ["hypertension", "essential hypertension", "high blood pressure", "hypertensive", "htn",
+                      "high bp", "hypertention"],
+            "exclude": ["screening for hypertension", "blood pressure check"],
+            "context": ["denies", "no history of", "negative for", "family history", "mother", "father", "sister",
+                        "brother", "rule out", "ruled out", "possible", "borderline"]})},
+        {"role": "user", "content": f"Documents: {cfg.get('description') or cfg['dataset']}. Fact: {attr} ({meaning})."},
+    ]
+    try:
+        raw = json.loads(client.chat(msgs))
+        out = {k: _clean_terms(raw.get(k)) for k in ("terms", "exclude", "context")}
+    except Exception:          # no usable reply: retrieval falls back to the dataset's rule
+        out = {"terms": [], "exclude": []}
+    out = {k: v for k, v in out.items() if v}
+    if out.get("terms"):
+        _TERM_CACHE[key] = out
+    return out
+
+
+_AGG_WORDS = {
+    "avg": ["average", "mean", "typical", "on average"],
+    "max": ["highest", "maximum", "most", "longest", "largest", "biggest", "top", "oldest", "greatest"],
+    "min": ["lowest", "minimum", "fewest", "least", "shortest", "smallest", "youngest"],
+}
+_NOT_CONFIRMED = {"headcount_not_supported", "unsupported_aggregate", "negation_filter", "range_filter",
+                  "or_filter", "unknown_attribute"}   # refusals the deterministic prechecks did not confirm
+
+
+def _clear_request(question, cfg):
+    """(aggregate, attribute) if the question plainly names exactly one aggregate word and one attribute."""
+    q = question.lower()
+    if re.match(r"\s*(who|which)\b", q) or re.search(r"\b(or|except|excluding|not|without|and)\b", q):
+        return None
+    aggs = {a for a, words in _AGG_WORDS.items() if any(re.search(rf"\b{re.escape(w)}\b", q) for w in words)}
+    attrs = {t for t, spec in cfg["targets"].items()
+             if any(re.search(rf"\b{re.escape(n)}", q) for n in [t.replace("_", " ")] + spec.get("keywords", []))}
+    if len(aggs) == 1 and len(attrs) == 1:
+        agg, attr = aggs.pop(), attrs.pop()
+        if agg in cfg["targets"][attr]["aggregates"]:
+            return agg, attr
+    return None
+
+
+def _recheck(result, question, cfg, msgs, text, client):
+    """The model refused a question that plainly asks for max/min/avg of one attribute: ask once more,
+    with the aggregate and attribute filled in so only the filters are left to the model."""
+    if result.get("status") != "unsupported" or result.get("reason") not in _NOT_CONFIRMED:
+        return result
+    clear = _clear_request(question, cfg)
+    if not clear:
+        return result
+    agg, attr = clear
+    skeleton = json.dumps({"status": "ok", "aggregate": agg, "attribute": attr, "filters": {"...": "..."}})
+    hint = (f"That refusal is wrong: the question asks for the {agg} of {attr} for a group, which is supported. "
+            f"Reply with this JSON, replacing the filters with the field values the user named (or {{}} for "
+            f"everyone): {skeleton}")
+    try:
+        raw = json.loads(client.chat(msgs + [{"role": "assistant", "content": text},
+                                             {"role": "user", "content": hint}]))
+        again = normalize(raw, cfg)
+    except Exception:
+        return result
+    return again if again.get("status") == "ok" else result
+
+
 def parse(question, dataset, history=None, client=None, max_retries=1):
     """Return a canonical query dict. `history` = [{"question":..., "query": {...}}, ...]."""
     cfg = load_config(dataset)
@@ -365,8 +509,11 @@ def parse(question, dataset, history=None, client=None, max_retries=1):
         try:
             raw = json.loads(text)
             result = normalize(raw, cfg)
+            result = _recheck(result, question, cfg, msgs, text, client)
             bad = ungrounded_filters(result, question, history, cfg) if result["status"] == "ok" else []
             if not bad:
+                if result["status"] == "ok" and result["attribute"] in _flag_attrs(cfg) and "terms" not in result:
+                    result.update(plan_terms(result["attribute"], cfg, client))
                 return result
             last_err = ("; ".join(f"{f}={v} is not mentioned in the question and does not match any known wording"
                                   for f, v in bad)
@@ -386,7 +533,7 @@ def parse(question, dataset, history=None, client=None, max_retries=1):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("question")
-    ap.add_argument("--dataset", choices=["hr", "adult"], required=True)
+    ap.add_argument("--dataset", required=True,choices=sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "datasets")) if f.endswith(".json")))
     ap.add_argument("--model", default="llama3.2")
     a = ap.parse_args()
     print(json.dumps(parse(a.question, a.dataset, client=OllamaClient(model=a.model)), indent=2))

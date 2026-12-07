@@ -32,12 +32,13 @@ def check_query(q, cfg, where, errs):
             errs.append(f"{where}: unknown filter {k}")
         elif v not in cfg["filters"][k]["values"]:
             errs.append(f"{where}: value {v!r} not allowed for {k}")
-    if q["aggregate"] == "lookup" and set(q["filters"]) != {"name"}:
+    if q["aggregate"] == "lookup" and set(q["filters"]) != {(cfg["lookup_key"] or {}).get("field")}:
         errs.append(f"{where}: lookup must filter on name only")
 
 
 errs = []
-for name in ("hr", "adult"):
+NAMES = sorted(f[:-len("_tests.jsonl")] for f in os.listdir(HERE) if f.endswith("_tests.jsonl"))
+for name in NAMES:
     cfg = json.load(open(os.path.join(ROOT, "datasets", f"{name}.json")))
     cases = [json.loads(l) for l in open(os.path.join(HERE, f"{name}_tests.jsonl"))]
     ids = [c["id"] for c in cases]

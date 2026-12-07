@@ -22,12 +22,20 @@ from parse import parse
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
+def available_test_sets():
+    """Every dataset that has a labeled test file tests/<name>_tests.jsonl."""
+    return sorted(f[:-len("_tests.jsonl")] for f in os.listdir(os.path.join(ROOT, "tests"))
+                  if f.endswith("_tests.jsonl"))
+
+
 def load_cases(dataset):
     path = os.path.join(ROOT, "tests", f"{dataset}_tests.jsonl")
     return [json.loads(l) for l in open(path)]
 
 
 def score(pred, exp):
+    # search terms only steer document retrieval; the query itself is what is scored
+    pred = {k: v for k, v in pred.items() if k not in ("terms", "exclude", "context")}
     s = {"exact": pred == exp, "refusal": pred["status"] == exp["status"]}
     if exp["status"] == "ok" and pred["status"] == "ok":
         s["agg"] = pred["aggregate"] == exp["aggregate"]
@@ -42,7 +50,7 @@ def pct(num, den):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", choices=["hr", "adult", "both"], default="both")
+    ap.add_argument("--dataset", choices=available_test_sets() + ["all", "both"], default="all")
     ap.add_argument("--split", choices=["dev", "test", "all"], default="dev")
     ap.add_argument("--model", default="llama3.2")
     ap.add_argument("--limit", type=int, default=0, help="only the first N cases per dataset (quick check)")
@@ -53,7 +61,7 @@ def main():
         print("NOTE: this is the held-out split. Do not tune the prompt on these results.\n")
     show = a.split != "test" or a.show_failures
     client = OllamaClient(model=a.model)
-    datasets = ["hr", "adult"] if a.dataset == "both" else [a.dataset]
+    datasets = available_test_sets() if a.dataset in ("all", "both") else [a.dataset]
 
     rows, failures, t0 = [], [], time.time()
     for ds in datasets:
@@ -88,7 +96,7 @@ def main():
     table("ALL", lambda r: "all")
     table("dataset", lambda r: r["dataset"])
     table("category", lambda r: r["category"])
-    if len(datasets) == 2:
+    if {"hr", "adult"} <= set(datasets):
         h = [r["exact"] for r in rows if r["dataset"] == "hr"]
         d = [r["exact"] for r in rows if r["dataset"] == "adult"]
         if h and d:

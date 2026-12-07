@@ -3,3 +3,12 @@ __pycache__/
 .env
 .DS_Store
 parser/results/
+data/*.csv
+data/*.zipdata/**/*.csv
+data/**/*.zip
+data/**/*.jar
+data/**/*.txt
+data/synthea/output/
+data/enron/*
+data/synthea/*
+tests/results/

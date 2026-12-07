@@ -24,7 +24,8 @@ def j(**kw):
 
 
 # 1. an LLM that answers with exactly the expected JSON must score 100% through parse()
-for ds in ("hr", "adult"):
+from run_eval import available_test_sets  # noqa: E402
+for ds in available_test_sets():
     for c in load_cases(ds):
         got = parse(c["question"], ds, history=c["history"], client=Fake(json.dumps(c["expected"])))
         assert got == c["expected"], (c["id"], got, c["expected"])
@@ -33,6 +34,8 @@ print("oracle round-trip: all cases pass")
 # 2. few-shot examples are valid and do not overlap the tests
 for ds, exs in EXAMPLES.items():
     cfg = load_config(ds)
+    assert ds in available_test_sets(), (f"{ds} has few-shot examples but no tests/{ds}_tests.jsonl; "
+                                         "run: python tests/gen_tests_datasets.py")
     tests = {c["question"].lower() for c in load_cases(ds)}
     for q, out in exs:
         assert normalize(out, cfg) == out, (ds, q)

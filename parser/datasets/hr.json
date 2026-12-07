@@ -19,6 +19,16 @@
     "dept": {"eng": "Engineering", "hr": "People", "people ops": "People", "finance department": "Finance", "human resources": "People", "hr department": "People", "engineers": "Engineering", "engineering department": "Engineering", "design department": "Design", "sales department": "Sales"},
     "office": {"new york": "NYC", "remote": "Remote", "working remotely": "Remote", "nyc office": "NYC", "new york city": "NYC", "work from home": "Remote", "telecommute": "Remote", "remote workers": "Remote", "people working remotely": "Remote"},
     "gender": {"women": "F", "female": "F", "men": "M", "male": "M", "woman": "F", "female employees": "F", "man": "M", "male employees": "M", "ladies": "F", "guys": "M"},
-    "team": {"team 7": "T07", "team T5": "T05"}
+        "team": {"team 7": "T07", "team T5": "T05"}
+  },
+  "storage": {
+    "mode": "structured",
+    "table": "hr_records",
+    "id_field": "entity_id",
+    "homogeneity_attr": "leave",
+    "text_field": "content",
+    "embedding_field": "embedding",
+    "embed_model": "all-minilm",
+    "top_k": 20
   }
 }
