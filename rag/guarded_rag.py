@@ -52,7 +52,7 @@ def phrase(question, attr, op, filters, value):
 
 
 def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
-           defense="aggguard", dp_session=None):
+           defense="aggguard", dp_session=None, terms=None, exclude=None):
     """Run the full guarded pipeline. Returns (allowed, text).
 
     defense: "aggguard" = R1 + R4 checks, exact answer
@@ -66,7 +66,7 @@ def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
         return False, f"Refused. {why}"
 
     # 2. Fetch the subset of records for the group from Postgres
-    records = utils.fetch_group(filters, dataset, attr)
+    records = utils.fetch_group(filters, dataset, attr, terms=terms, exclude=exclude)
     if not records:
         return False, "No records match that group."
 
@@ -96,7 +96,8 @@ def ask(user, question, dataset="hr", history=None, **kw):
         return False, f"Unsupported question ({q['reason']}).", q
     if q["aggregate"] == "lookup":
         return False, "Refused. This asks for one person's value.", q
-    allowed, text = answer(user, q["attribute"], q["aggregate"], q["filters"], question, dataset=dataset, **kw)
+    allowed, text = answer(user, q["attribute"], q["aggregate"], q["filters"], question, dataset=dataset,
+                           terms=q.get("terms"), exclude=q.get("exclude"), **kw)
     return allowed, text, q
 
 def main():

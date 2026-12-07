@@ -104,7 +104,11 @@
       "never smoked": "never",
       "former smokers": "former",
       "ex-smokers": "former",
-      "quit smoking": "former"
+      "quit smoking": "former",
+      "who smoke": "current",
+      "smokes": "current",
+      "used to smoke": "former",
+      "who quit": "former"
     },
     "race": {
       "african american": "black",
@@ -135,18 +139,20 @@
     "embed_model": "all-minilm",
     "top_k": 20,
     "unit": "entity",
-    "per_person": 3,
+    "per_person": 5,
     "order_field": "visit_no",
     "values": {
       "diabetes": {
         "type": "flag",
-        "pattern": "(?<!pre)diabetes",
-        "search": "diabetes"
+        "pattern": "diabetes mellitus|type ii diabetes",
+        "search": "diabetes mellitus type 2",
+        "keyword": true
       },
       "hypertension": {
         "type": "flag",
         "pattern": "hypertension",
-        "search": "hypertension"
+        "search": "essential hypertension",
+        "keyword": true
       },
       "age": {
         "type": "number",

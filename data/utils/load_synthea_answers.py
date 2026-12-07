@@ -23,7 +23,7 @@ DB_PARAMS = {"dbname": "mydb", "user": "myuser", "password": "mypassword",
 DATA_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # data/
 SYN_DIR = os.path.join(DATA_DIR, "synthea")
 TABLE = "synthea_answers"
-DIABETES = re.compile(r"(?<!pre)diabetes", re.I)      # not "prediabetes"
+DIABETES = re.compile(r"diabetes mellitus|type ii diabetes", re.I)   # same definition as the notes rule; not "prediabetes"
 HYPERTENSION = re.compile(r"hypertension", re.I)
 
 

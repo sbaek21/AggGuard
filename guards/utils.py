@@ -96,13 +96,13 @@ def build_where(filters, dataset="hr"):
     return (" AND ".join(clauses) or "TRUE"), values
 
 
-def fetch_group(filters, dataset="hr", attr=None):
+def fetch_group(filters, dataset="hr", attr=None, terms=None, exclude=None):
     """Return the records for the group, as a list of dicts (no embeddings).
     Document datasets (emails, notes) are retrieved per person by documents.fetch; see guards/documents.py."""
     cfg = DATASETS[dataset]
     if cfg["mode"] == "documents":
         import documents
-        return documents.fetch(filters, dataset, attr)
+        return documents.fetch(filters, dataset, attr, terms=terms, exclude=exclude)
     where, values = build_where(filters, dataset)
     conn = get_conn(); cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(f"SELECT * FROM {cfg['table']} WHERE {where};", values)

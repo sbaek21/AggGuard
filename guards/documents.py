@@ -13,6 +13,14 @@ Rule types (parser/datasets/<name>.json -> storage.values):
   number       first "pattern" group(1) in the texts (most recent first)     e.g. age
   count_unique distinct "pattern" matches inside lines matching "lines"      e.g. recipients
   word_count   words after the first blank line (the body of an email)
+
+A rule with "keyword": true ranks each person's chunks by keyword match first, then by vector similarity
+(hybrid search), so a visit that names the condition is always among the chunks read.
+
+When the LLM parser returns "terms" (and "exclude") for a yes/no attribute, those decide what to retrieve
+instead: every chunk of every person in the group that contains a term is read (no embeddings needed, so
+visits stored as text only are searched too); a person counts as 1 if a term appears outside the excluded
+phrases. The config rule is only the fallback when the parser gives no terms.
 """
 import re
 from collections import OrderedDict
@@ -41,8 +49,52 @@ def read_value(rule, texts):
     raise ValueError(f"unknown rule type {kind!r}")
 
 
-def fetch(filters, dataset, attr=None, per_person=None):
+def _like(term):
+    return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def term_flag(texts, terms, exclude=()):
+    """1 if any term appears in the texts once the excluded phrases are blanked out."""
+    for t in texts:
+        low = t.lower()
+        for x in exclude:
+            low = low.replace(x, " ")
+        if any(term in low for term in terms):
+            return 1
+    return 0
+
+
+def fetch_by_terms(filters, dataset, attr, terms, exclude=()):
+    """Every person in the group; their value of a yes/no attribute from ALL their chunks containing a term."""
+    import utils
+    cfg = utils.DATASETS[dataset]
+    idf, table = cfg["id_field"], cfg["table"]
+    where, values = utils.build_where(filters, dataset)
+    conn = utils.get_conn()
+    cur = conn.cursor()
+    cur.execute(f"SELECT DISTINCT {idf} FROM {table} WHERE {where};", values)
+    people = [r[0] for r in cur.fetchall()]
+    cur.execute(f"SELECT {idf}, content FROM {table} WHERE {where} AND content ILIKE ANY(%s);",
+                values + [[_like(t) for t in terms]])
+    texts = {}
+    for e, content in cur.fetchall():
+        texts.setdefault(e, []).append(content)
+    cur.close()
+    conn.close()
+    records = []
+    for e in people:
+        rec = {idf: e, attr: term_flag(texts.get(e, []), terms, exclude), "_chunks": len(texts.get(e, []))}
+        if cfg["homogeneity_attr"] != attr and cfg["homogeneity_attr"] in cfg["storage"].get("values", {}):
+            rule = cfg["storage"]["values"][cfg["homogeneity_attr"]]
+            rec[cfg["homogeneity_attr"]] = read_value(rule, texts.get(e, [])) if rule["type"] == "flag" else None
+        records.append(rec)
+    return records
+
+
+def fetch(filters, dataset, attr=None, per_person=None, terms=None, exclude=None):
     """Return one record per unit: {id_field, <attr>, <homogeneity attr>, ..., "_chunks": n}."""
+    if terms:
+        return fetch_by_terms(filters, dataset, attr, terms, exclude or ())
     import utils  # lazy: utils imports this module
     cfg = utils.DATASETS[dataset]
     st, idf, table = cfg["storage"], cfg["id_field"], cfg["table"]
@@ -60,8 +112,14 @@ def fetch(filters, dataset, attr=None, per_person=None):
         rule = rules.get(attr, {})
         if attr is None or rule.get("latest"):
             order, params = st.get("order_field", "id"), []
+        elif not rule.get("search"):
+            order, params = st.get("order_field", "id"), []
         else:
             order, params = "embedding <=> %s::vector", [utils.to_vector(utils.embed(rule.get("search", attr)))]
+            if rule.get("keyword"):   # hybrid search: chunks containing the rule's words first, then by similarity
+                order, params = "(content ~* %s) DESC, " + order, [rule["pattern"]] + params
+            # chunks stored as text only (no embedding) still count: they sort after embedded ones
+            order = order.replace("embedding <=> %s::vector", "embedding <=> %s::vector NULLS LAST")
         cur.execute(f"""
             SELECT {idf}, content FROM (
                 SELECT {idf}, content, row_number() OVER (PARTITION BY {idf} ORDER BY {order}) AS rn

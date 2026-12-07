@@ -6,7 +6,8 @@ patient's most recent note ("Abe604 is a 46 year-old nonhispanic white male.", "
 These metadata columns are what the parser's filters select on. No values from the CSVs are stored here;
 the answer key is in synthea_answers (load_synthea_answers.py).
 
-To keep embedding time reasonable, only each patient's --per-person most recent visits are loaded.
+All visits are loaded by default (a diagnosis is often written only in the visit where it was made);
+use --per-person N to keep only each patient's N most recent visits.
 
 Run from anywhere (Postgres + Ollama running):
     python data/utils/load_synthea_notes.py
@@ -95,7 +96,7 @@ def read_notes(per_person):
         visits = split_visits(open(path, encoding="utf-8", errors="replace").read())
         meta = next((x for x in (metadata(n) for _, n in visits) if x), None)   # most recent note that has it
         if visits and meta:
-            patients.append((m.group(0), meta, visits[:per_person]))
+            patients.append((m.group(0), meta, visits[:per_person] if per_person else visits))
     ids = {u: i for i, u in enumerate(sorted(u for u, _, _ in patients))}
     rows = []
     for uuid, meta, visits in patients:
@@ -137,6 +138,6 @@ def load(rows, batch=64):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--per-person", type=int, default=10, help="most recent visits to load per patient")
+    ap.add_argument("--per-person", type=int, default=0, help="most recent visits per patient (0 = all)")
     a = ap.parse_args()
     load(read_notes(a.per_person))

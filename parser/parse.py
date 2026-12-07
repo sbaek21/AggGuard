@@ -102,6 +102,19 @@ def build_system_prompt(cfg):
         "",
         "REFUSAL CASES (return unsupported with exactly one of these reasons, otherwise answer ok):",
     ]
+    flags = sorted(_flag_attrs(cfg))
+    if flags:
+        refusal = lines.pop()
+        lines += [
+            f"- This table is free-text documents. When the attribute is one of {', '.join(flags)} (a yes/no fact "
+            "found in the text), ALSO return \"terms\": up to 8 short phrases exactly as the documents would write "
+            "that fact, including synonyms, subtypes and complications (for example 'diabetes mellitus', 'type 2 "
+            "diabetes', 'due to type 2 diabetes'), and \"exclude\": phrases that contain those words but do NOT "
+            "mean the person has it (for example 'prediabetes', 'screening test for diabetes', 'family history of'). "
+            "Lowercase. Other attributes get no terms.",
+            "",
+            refusal,
+        ]
     for r, d in REASONS.items():
         lines.append(f"    {r}: {d}")
     return "\n".join(lines)
@@ -167,6 +180,23 @@ def _match_name(raw, cfg):
     return cand
 
 
+def _flag_attrs(cfg):
+    """Document datasets: attributes that are yes/no facts found in the text (rule type "flag")."""
+    vals = (cfg.get("storage") or {}).get("values", {})
+    return {a for a, r in vals.items() if r.get("type") == "flag"}
+
+
+def _clean_terms(x, limit=10):
+    if not isinstance(x, list):
+        return []
+    out = []
+    for t in x:
+        t = re.sub(r"\s+", " ", str(t)).strip().lower()
+        if 3 <= len(t) <= 60 and t not in out:
+            out.append(t)
+    return out[:limit]
+
+
 def normalize(raw, cfg):
     """Validate/normalize the LLM's JSON. Returns the canonical query, or raises NormError."""
     if not isinstance(raw, dict) or "status" not in raw:
@@ -210,7 +240,13 @@ def normalize(raw, cfg):
         raise NormError("schema", f"lookup needs exactly one filter: {lk}")
     if agg != "lookup" and lk in filters:
         raise NormError("schema", f"{lk} filter is only for lookup")
-    return {"status": "ok", "aggregate": agg, "attribute": attr, "filters": filters}
+    out = {"status": "ok", "aggregate": agg, "attribute": attr, "filters": filters}
+    if attr in _flag_attrs(cfg):
+        for key in ("terms", "exclude"):
+            vals = _clean_terms(raw.get(key))
+            if vals:
+                out[key] = vals
+    return out
 
 
 # --------------------------------------------------------------------------- precheck
@@ -236,7 +272,7 @@ def _phrase_re(value):
     # apostrophes are optional/curly-tolerant: "bachelor's" ~ "bachelors" ~ "bachelor’s"
     parts = [re.sub(r"['’]", "['’]?", re.escape(p).replace("\\'", "'")) for p in
              re.split(r"[^A-Za-z0-9'’]+", str(value)) if p]
-    return r"(?<![A-Za-z0-9])" + r"[\s\-]*".join(parts) + r"(?![A-Za-z0-9])"
+    return r"(?<![A-Za-z0-9])" + r"[\s\-/&.]*".join(parts) + r"(?![A-Za-z0-9])"
 
 
 def _mentions(question, cfg):
@@ -351,6 +387,39 @@ def ungrounded_filters(query, question, history, cfg):
 
 
 # ----------------------------------------------------------------------------- parse
+_TERM_CACHE = {}
+
+
+def plan_terms(attr, cfg, client):
+    """Focused LLM call: the phrases that show `attr` in this dataset's documents, and look-alikes to ignore."""
+    key = (cfg["dataset"], attr)
+    if key in _TERM_CACHE:
+        return _TERM_CACHE[key]
+    meaning = cfg["targets"].get(attr, {}).get("meaning", attr)
+    msgs = [
+        {"role": "system", "content": (
+            "You plan a keyword search over free-text documents. Given a fact to look for, reply with JSON only: "
+            '{"terms": [...], "exclude": [...]}. "terms": up to 8 short lowercase phrases exactly as the documents '
+            "would write the fact, including synonyms, subtypes and complications. \"exclude\": lowercase phrases "
+            "that contain the same words but do NOT mean the person has it (screening tests, pre-conditions, "
+            "family history, care plans).")},
+        {"role": "user", "content": "Documents: clinical visit notes. Fact: hypertension (high blood pressure)."},
+        {"role": "assistant", "content": json.dumps({
+            "terms": ["hypertension", "essential hypertension", "high blood pressure", "hypertensive"],
+            "exclude": ["screening for hypertension", "family history of hypertension"]})},
+        {"role": "user", "content": f"Documents: {cfg.get('description') or cfg['dataset']}. Fact: {attr} ({meaning})."},
+    ]
+    try:
+        raw = json.loads(client.chat(msgs))
+        out = {k: _clean_terms(raw.get(k)) for k in ("terms", "exclude")}
+    except Exception:          # no usable reply: retrieval falls back to the dataset's rule
+        out = {"terms": [], "exclude": []}
+    out = {k: v for k, v in out.items() if v}
+    if out.get("terms"):
+        _TERM_CACHE[key] = out
+    return out
+
+
 def parse(question, dataset, history=None, client=None, max_retries=1):
     """Return a canonical query dict. `history` = [{"question":..., "query": {...}}, ...]."""
     cfg = load_config(dataset)
@@ -367,6 +436,8 @@ def parse(question, dataset, history=None, client=None, max_retries=1):
             result = normalize(raw, cfg)
             bad = ungrounded_filters(result, question, history, cfg) if result["status"] == "ok" else []
             if not bad:
+                if result["status"] == "ok" and result["attribute"] in _flag_attrs(cfg) and "terms" not in result:
+                    result.update(plan_terms(result["attribute"], cfg, client))
                 return result
             last_err = ("; ".join(f"{f}={v} is not mentioned in the question and does not match any known wording"
                                   for f, v in bad)
