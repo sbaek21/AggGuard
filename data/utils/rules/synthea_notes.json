@@ -1,0 +1,28 @@
+{
+  "unit": "entity",
+  "per_person": 3,
+  "order_field": "visit_no",
+  "values": {
+    "diabetes":     {"type": "flag",   "pattern": "(?<!pre)diabetes", "search": "diabetes"},
+    "hypertension": {"type": "flag",   "pattern": "hypertension",     "search": "hypertension"},
+    "age":          {"type": "number", "pattern": "is an? (\\d+) year-old", "latest": true}
+  },
+  "meanings": {
+    "diabetes": "count = number of patients with diabetes",
+    "hypertension": "count = number of patients with hypertension (high blood pressure)",
+    "age": "patient age in years at their latest visit"
+  },
+  "aliases": {
+    "age_band": {"seniors": "65+", "elderly": "65+", "older adults": "65+", "65 and older": "65+", "aged 65+": "65+",
+                 "children": "0-17", "kids": "0-17", "minors": "0-17", "pediatric": "0-17", "under 18": "0-17",
+                 "young adults": "18-34"},
+    "smoking": {"smokers": "current", "current smokers": "current",
+                "non-smokers": "never", "nonsmokers": "never", "never smoked": "never",
+                "former smokers": "former", "ex-smokers": "former", "quit smoking": "former"},
+    "race": {"african american": "black", "native american": "native", "american indian": "native",
+             "pacific islander": "hawaiian", "native hawaiian": "hawaiian"},
+    "ethnicity": {"non-hispanic": "nonhispanic", "not hispanic": "nonhispanic", "latino": "hispanic",
+                  "latina": "hispanic", "latinx": "hispanic"},
+    "marital": {"unmarried": "single", "never married": "single", "widows": "widowed", "widowers": "widowed"}
+  }
+}

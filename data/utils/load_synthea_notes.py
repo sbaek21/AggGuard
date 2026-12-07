@@ -1,10 +1,12 @@
 """Load Synthea clinical notes into table synthea_notes: the ONLY Synthea data AggGuard and the RAG pipelines see.
 
-Each note file in data/synthea/output/notes/ belongs to one patient (the patient's id is in the file name),
-so every chunk is tagged with patient_uuid and an entity_id (used by R1 to count distinct people).
-No values from the CSVs are stored here; the answer key is in synthea_answers (load_synthea_answers.py).
+One chunk = one visit note. Note files list visits NEWEST FIRST, so visit_no 0 is the most recent visit.
+Each chunk is tagged with its patient (from the note file name) and with metadata read from the TEXT of the
+patient's most recent note ("Abe604 is a 46 year-old nonhispanic white male.", "Patient is married." ...).
+These metadata columns are what the parser's filters select on. No values from the CSVs are stored here;
+the answer key is in synthea_answers (load_synthea_answers.py).
 
-To keep embedding time reasonable, only each patient's most recent --per-person chunks are loaded.
+To keep embedding time reasonable, only each patient's --per-person most recent visits are loaded.
 
 Run from anywhere (Postgres + Ollama running):
     python data/utils/load_synthea_notes.py
@@ -25,6 +27,8 @@ DATA_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # data/
 NOTES_DIR = os.path.join(DATA_DIR, "synthea", "output", "notes")
 TABLE = "synthea_notes"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+VISIT_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s*$", re.M)
+DEMOGRAPHICS = re.compile(r"is an? (\d+) (year|month)-old (\w+) (\w+) (male|female)", re.I)
 
 
 def embed_batch(texts):
@@ -40,40 +44,69 @@ def to_vector(emb):
     return "[" + ",".join(map(str, emb)) + "]"
 
 
-def chunks(text, size=1000):
-    """Split on blank lines, then pack paragraphs into chunks of about `size` characters."""
-    out, cur = [], ""
-    for para in re.split(r"\n\s*\n", text):
-        para = re.sub(r"\s+", " ", para).strip()
-        if not para:
-            continue
-        if cur and len(cur) + len(para) > size:
-            out.append(cur)
-            cur = ""
-        cur = (cur + "\n" + para).strip() if cur else para[:size * 2]
-    if cur:
-        out.append(cur)
-    return out
+def split_visits(text):
+    """[(date, note text)] in file order (newest first)."""
+    marks = list(VISIT_DATE.finditer(text))
+    return [(m.group(1), text[m.end():marks[i + 1].start() if i + 1 < len(marks) else len(text)].strip())
+            for i, m in enumerate(marks)]
+
+
+def age_band(age):
+    for hi, label in ((17, "0-17"), (34, "18-34"), (49, "35-49"), (64, "50-64")):
+        if age <= hi:
+            return label
+    return "65+"
+
+
+def metadata(note):
+    """Patient attributes as stated in one note's text."""
+    m = DEMOGRAPHICS.search(note)
+    if not m:
+        return None
+    age = int(m.group(1)) if m.group(2).lower() == "year" else 0
+    marital = re.search(r"Patient is (married|single|divorced|widowed)", note, re.I)
+    if re.search(r"never smoked", note, re.I):
+        smoking = "never"
+    elif re.search(r"(quit|former) smok|smoked in the past", note, re.I):
+        smoking = "former"
+    elif re.search(r"smoker|smokes", note, re.I):
+        smoking = "current"
+    else:
+        smoking = "unknown"
+    return {
+        "gender": "F" if m.group(5).lower() == "female" else "M",
+        "ethnicity": m.group(3).lower(),
+        "race": m.group(4).lower(),
+        "age_band": age_band(age),
+        "marital": marital.group(1).lower() if marital else "unknown",
+        "smoking": smoking,
+    }
 
 
 def read_notes(per_person):
     files = sorted(glob.glob(os.path.join(NOTES_DIR, "*.txt")))
     if not files:
         raise SystemExit(f"No note files in {NOTES_DIR}. Run: bash data/utils/download_synthea_data.sh")
-    rows, uuids = [], []
+    patients = []
     for path in files:
         m = UUID.search(os.path.basename(path))
         if not m:
-            print(f"  skipped (no patient id in file name): {os.path.basename(path)}")
             continue
-        uuids.append(m.group(0))
-        parts = chunks(open(path, encoding="utf-8", errors="replace").read())
-        for n, text in list(enumerate(parts))[-per_person:]:   # most recent notes are at the end
-            rows.append({"patient_uuid": m.group(0), "chunk_no": n, "content": text})
-    ids = {u: i for i, u in enumerate(sorted(set(uuids)))}
-    for r in rows:
-        r["entity_id"] = ids[r["patient_uuid"]]
+        visits = split_visits(open(path, encoding="utf-8", errors="replace").read())
+        meta = next((x for x in (metadata(n) for _, n in visits) if x), None)   # most recent note that has it
+        if visits and meta:
+            patients.append((m.group(0), meta, visits[:per_person]))
+    ids = {u: i for i, u in enumerate(sorted(u for u, _, _ in patients))}
+    rows = []
+    for uuid, meta, visits in patients:
+        for n, (day, note) in enumerate(visits):
+            rows.append({"entity_id": ids[uuid], "patient_uuid": uuid, "visit_no": n, "visit_date": day,
+                         **meta, "content": f"{day}\n{note}"})
     return rows
+
+
+COLS = ["entity_id", "patient_uuid", "visit_no", "visit_date", "gender", "race", "ethnicity", "age_band",
+        "marital", "smoking", "content"]
 
 
 def load(rows, batch=64):
@@ -84,24 +117,26 @@ def load(rows, batch=64):
     cur.execute(f"""
         CREATE TABLE {TABLE} (
             id SERIAL PRIMARY KEY,
-            entity_id INT, patient_uuid TEXT, chunk_no INT, content TEXT, embedding VECTOR(384));""")
+            entity_id INT, patient_uuid TEXT, visit_no INT, visit_date DATE, gender TEXT, race TEXT,
+            ethnicity TEXT, age_band TEXT, marital TEXT, smoking TEXT, content TEXT, embedding VECTOR(384));""")
     for i in range(0, len(rows), batch):
         part = rows[i:i + batch]
-        vals = [(r["entity_id"], r["patient_uuid"], r["chunk_no"], r["content"], to_vector(e))
-                for r, e in zip(part, embed_batch([r["content"] for r in part]))]
+        vecs = embed_batch([r["content"][:1500] for r in part])
         psycopg2.extras.execute_values(
-            cur, f"INSERT INTO {TABLE} (entity_id, patient_uuid, chunk_no, content, embedding) VALUES %s",
-            vals, template="(%s,%s,%s,%s,%s::vector)")
+            cur, f"INSERT INTO {TABLE} ({', '.join(COLS)}, embedding) VALUES %s",
+            [tuple(r[c] for c in COLS) + (to_vector(e),) for r, e in zip(part, vecs)],
+            template="(" + ",".join(["%s"] * len(COLS)) + ",%s::vector)")
         if (i // batch) % 20 == 0:
             print(f"  embedded {min(i + batch, len(rows))}/{len(rows)}")
+    cur.execute(f"CREATE INDEX ON {TABLE} (entity_id, visit_no);")
     conn.commit()
     cur.close()
     conn.close()
-    print(f"Loaded {len(rows)} note chunks for {len({r['entity_id'] for r in rows})} patients into {TABLE}")
+    print(f"Loaded {len(rows)} visit notes for {len({r['entity_id'] for r in rows})} patients into {TABLE}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--per-person", type=int, default=30, help="max note chunks per patient (most recent)")
+    ap.add_argument("--per-person", type=int, default=10, help="most recent visits to load per patient")
     a = ap.parse_args()
     load(read_notes(a.per_person))

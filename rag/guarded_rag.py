@@ -66,7 +66,7 @@ def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
         return False, f"Refused. {why}"
 
     # 2. Fetch the subset of records for the group from Postgres
-    records = utils.fetch_group(filters, dataset)
+    records = utils.fetch_group(filters, dataset, attr)
     if not records:
         return False, "No records match that group."
 

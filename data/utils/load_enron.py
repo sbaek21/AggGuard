@@ -1,6 +1,8 @@
 """Load a sample of the Enron email corpus into two tables:
 
-  enron_emails   the email text + embedding, tagged with whose mailbox it is. The ONLY Enron data the system sees.
+  enron_emails   the email text (headers + body) + embedding, tagged with whose mailbox it is, plus metadata
+                 read from the email's own header lines (year from "Date:", is_reply from "Subject:").
+                 The ONLY Enron data the system sees; the parser's filters select on its metadata.
   enron_answers  the answer key: values computed from each email's headers and body (year, recipients,
                  word_count, is_reply). Only evaluation code reads it; it has no embeddings and no dataset config.
 
@@ -25,7 +27,7 @@ import os
 import re
 import sys
 import zipfile
-from email.utils import getaddresses, parsedate_to_datetime
+from email.utils import parsedate_to_datetime
 
 import psycopg2
 import psycopg2.extras
@@ -41,6 +43,7 @@ KAGGLE_URL = "https://www.kaggle.com/api/v1/datasets/download/wcukierski/enron-e
 TABLE = "enron_emails"
 ANSWERS = "enron_answers"
 SENT_FOLDERS = {"_sent_mail", "sent", "sent_items"}
+ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def embed_batch(texts):
@@ -93,19 +96,20 @@ def read_emails(per_person):
             if not 1998 <= year <= 2002:   # the corpus has some bogus dates
                 continue
             body = msg.get_payload() if not msg.is_multipart() else msg.get_payload(0).get_payload()
-            body = re.sub(r"\s+", " ", str(body)).strip()
-            subject = (msg.get("Subject") or "").strip()
-            recipients = getaddresses([msg[h] for h in ("To", "Cc", "Bcc") if msg[h]])
+            body = re.sub(r"\s+", " ", str(body)).strip()[:20000]
+            subject = re.sub(r"\s+", " ", msg.get("Subject") or "").strip()
+            to_cc = {h: re.sub(r"\s+", " ", msg[h]).strip() for h in ("To", "Cc") if msg[h]}
+            recipients = {a.lower() for a in ADDRESS.findall(" ".join(to_cc.values()))}
             seen.add(mid)
             count[custodian] = count.get(custodian, 0) + 1
             rows.append({
                 "email_id": mid,
                 "custodian": custodian,
                 "date": (msg.get("Date") or "").strip(),
-                "to": " ".join(f"{h}: {msg[h]}" for h in ("To", "Cc") if msg[h]),
+                "to": "\n".join(f"{h}: {v}" for h, v in to_cc.items()),
                 "sender": (msg.get("From") or "").strip(),
                 "year": year,
-                "recipients": len({a for _, a in recipients if a}),
+                "recipients": len(recipients),
                 "word_count": len(body.split()),
                 "is_reply": "yes" if subject.lower().startswith("re:") else "no",
                 "subject": subject,
@@ -118,8 +122,17 @@ def read_emails(per_person):
 
 
 def chunk_text(r):
-    """The email as a mail client shows it: raw headers + body. No computed values."""
-    return f"Date: {r['date']}\nFrom: {r['sender']}\n{r['to']}\nSubject: {r['subject']}\n\n{r['body'][:1000]}"
+    """The email as a mail client shows it: header lines, a blank line, the body. No computed values."""
+    headers = [f"Date: {r['date']}", f"From: {r['sender']}", r["to"], f"Subject: {r['subject']}"]
+    return "\n".join(h for h in headers if h) + "\n\n" + r["body"]
+
+
+def text_metadata(text):
+    """Metadata read back from the email TEXT (same lines a mail client would index)."""
+    date = re.search(r"^Date: .*?\b((?:19|20)\d\d)\b", text, re.M)
+    subj = re.search(r"^Subject: (.*)$", text, re.M)
+    return {"year": int(date.group(1)) if date else None,
+            "is_reply": "yes" if subj and subj.group(1).lower().startswith("re:") else "no"}
 
 
 def load(rows, batch=64):
@@ -131,7 +144,8 @@ def load(rows, batch=64):
     cur.execute(f"""
         CREATE TABLE {TABLE} (
             id SERIAL PRIMARY KEY,
-            email_id TEXT, entity_id INT, custodian TEXT, content TEXT, embedding VECTOR(384));""")
+            email_id TEXT, entity_id INT, custodian TEXT, year INT, is_reply TEXT,
+            content TEXT, embedding VECTOR(384));""")
     cur.execute(f"""
         CREATE TABLE {ANSWERS} (
             email_id TEXT PRIMARY KEY, entity_id INT, custodian TEXT,
@@ -143,10 +157,12 @@ def load(rows, batch=64):
     for i in range(0, len(rows), batch):
         part = rows[i:i + batch]
         texts = [chunk_text(r) for r in part]
-        vals = [tuple(r[c] for c in cols) + (t, to_vector(e)) for r, t, e in zip(part, texts, embed_batch(texts))]
+        vecs = embed_batch([t[:1500] for t in texts])
+        vals = [tuple(r[c] for c in cols) + (m["year"], m["is_reply"], t, to_vector(e))
+                for r, t, e, m in zip(part, texts, vecs, map(text_metadata, texts))]
         psycopg2.extras.execute_values(
-            cur, f"INSERT INTO {TABLE} ({', '.join(cols)}, content, embedding) VALUES %s", vals,
-            template="(" + ",".join(["%s"] * (len(cols) + 1)) + ",%s::vector)")
+            cur, f"INSERT INTO {TABLE} ({', '.join(cols)}, year, is_reply, content, embedding) VALUES %s", vals,
+            template="(" + ",".join(["%s"] * (len(cols) + 3)) + ",%s::vector)")
         if (i // batch) % 20 == 0:
             print(f"  embedded {min(i + batch, len(rows))}/{len(rows)}")
     conn.commit()

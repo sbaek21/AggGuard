@@ -37,6 +37,7 @@ for _f in sorted(os.listdir(_CFG_DIR)):
             "sensitive": list(_cfg["targets"]),
             "homogeneity_attr": _st["homogeneity_attr"],
             "mode": _st.get("mode", "structured"),
+            "storage": _st,
         }
 
 
@@ -95,9 +96,13 @@ def build_where(filters, dataset="hr"):
     return (" AND ".join(clauses) or "TRUE"), values
 
 
-def fetch_group(filters, dataset="hr"):
-    """Return the subset of records matching the filters, as a list of dicts (no embeddings)."""
+def fetch_group(filters, dataset="hr", attr=None):
+    """Return the records for the group, as a list of dicts (no embeddings).
+    Document datasets (emails, notes) are retrieved per person by documents.fetch; see guards/documents.py."""
     cfg = DATASETS[dataset]
+    if cfg["mode"] == "documents":
+        import documents
+        return documents.fetch(filters, dataset, attr)
     where, values = build_where(filters, dataset)
     conn = get_conn(); cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(f"SELECT * FROM {cfg['table']} WHERE {where};", values)

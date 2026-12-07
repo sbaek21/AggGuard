@@ -10,8 +10,14 @@ Example (Kaggle HR, after data/utils/load_kaggle_hr.py):
         --homogeneity perf --description "Kaggle HR dataset (Huebner & Patalano), 311 employees"
 
 --mode:  structured  every row has the columns (SQL filters, exact aggregates)
-         extracted   unstructured text whose fields were extracted into columns at load time
-         retrieval   unstructured text only: vector search, rules run on the retrieved chunks
+         documents   emails / notes: filters are metadata read from the text at load time; the values to
+                     aggregate are read from the retrieved text by rules (--rules data/utils/rules/<name>.json)
+
+Example (Synthea clinical notes):
+    python data/utils/make_config.py --name synthea_notes --table synthea_notes --mode documents \
+        --filters gender race ethnicity age_band marital smoking \
+        --targets diabetes=count hypertension=count age=avg,max,min \
+        --homogeneity diabetes --rules data/utils/rules/synthea_notes.json
 """
 import argparse
 import json
@@ -40,7 +46,11 @@ def main():
     ap.add_argument("--filters", nargs="+", required=True, help="columns a question can filter on")
     ap.add_argument("--targets", nargs="+", required=True, help="attr=agg1,agg2 ... e.g. salary=avg,max,min")
     ap.add_argument("--homogeneity", required=True, help="column checked by l-diversity (R4)")
-    ap.add_argument("--mode", default="structured", choices=["structured", "extracted", "retrieval"])
+    ap.add_argument("--mode", default="structured", choices=["structured", "documents"])
+    ap.add_argument("--rules", help="documents mode: JSON with unit, per_person, order_field and values rules "
+                                    "(optional keys: aliases, meanings)")
+    ap.add_argument("--surname-aliases", nargs="*", default=[],
+                    help="filter columns whose values look like 'skilling-j': add the surname as an alias")
     ap.add_argument("--description", default="")
     a = ap.parse_args()
 
@@ -79,6 +89,25 @@ def main():
             "top_k": 20,
         },
     }
+    for col in a.surname_aliases:
+        surnames = {}
+        for v in filters[col]["values"]:
+            surnames.setdefault(str(v).split("-")[0], []).append(v)
+        aliases.setdefault(col, {}).update({s: vs[0] for s, vs in surnames.items() if len(vs) == 1 and s != vs[0]})
+    if a.rules:
+        rules = json.load(open(a.rules))
+        # wording hints for the parser: keep only aliases whose value exists in this data
+        for col, m in rules.pop("aliases", {}).items():
+            if col in filters:
+                ok = {k: v for k, v in m.items() if v in filters[col]["values"]}
+                aliases.setdefault(col, {}).update(ok)
+        for t, meaning in rules.pop("meanings", {}).items():
+            if t in targets:
+                targets[t]["meaning"] = meaning
+        cfg["storage"].update(rules)
+        missing = [t for t in targets if t not in cfg["storage"].get("values", {})]
+        if missing:
+            raise SystemExit(f"--rules has no rule for target(s): {missing}")
     out = os.path.join(ROOT, "parser", "datasets", f"{a.name}.json")
     with open(out, "w") as f:
         json.dump(cfg, f, indent=2)

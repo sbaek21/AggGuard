@@ -37,12 +37,28 @@ def ensure_data():
         raise SystemExit("No Synthea CSVs in data/synthea/. Run: bash data/utils/download_synthea_data.sh")
 
 
-def age_band(birth, end):
-    age = end.year - birth.year - ((end.month, end.day) < (birth.month, birth.day))
+def age_band(age):
     for hi, label in ((17, "0-17"), (34, "18-34"), (49, "35-49"), (64, "50-64")):
         if age <= hi:
             return label
     return "65+"
+
+
+def last_visits():
+    """Date of each patient's most recent encounter (the notes describe the patient as of that visit)."""
+    last = {}
+    enc = find_csv("encounters.csv")
+    if enc:
+        with open(enc, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                d = row["START"][:10]
+                if d > last.get(row["PATIENT"], ""):
+                    last[row["PATIENT"]] = d
+    return last
+
+
+def age_on(birth, day):
+    return day.year - birth.year - ((day.month, day.day) < (birth.month, birth.day))
 
 
 def read_patients():
@@ -56,12 +72,15 @@ def read_patients():
                     d["diabetes"] = 1
                 if HYPERTENSION.search(row["DESCRIPTION"]):
                     d["hypertension"] = 1
+    last = last_visits()
     people = []
     with open(find_csv("patients.csv"), newline="", encoding="utf-8") as f:
         for i, row in enumerate(csv.DictReader(f)):
             birth = date.fromisoformat(row["BIRTHDATE"][:10])
             death = row.get("DEATHDATE", "")[:10]
-            end = date.fromisoformat(death) if death else date.today()
+            ref = date.fromisoformat(last[row["Id"]]) if row["Id"] in last else (
+                date.fromisoformat(death) if death else date.today())
+            age = age_on(birth, ref)
             name = re.sub(r"\d+", "", f"{row.get('FIRST', '')} {row.get('LAST', '')}").strip()
             fl = flags.get(row["Id"], {"diabetes": 0, "hypertension": 0})
             income = row.get("INCOME", "")
@@ -74,7 +93,8 @@ def read_patients():
                 "ethnicity": row["ETHNICITY"],
                 "marital": row.get("MARITAL") or "Unknown",
                 "county": row.get("COUNTY") or "Unknown",
-                "age_band": age_band(birth, end),
+                "age": age,
+                "age_band": age_band(age),
                 "deceased": "yes" if death else "no",
                 "healthcare_expenses": float(row.get("HEALTHCARE_EXPENSES") or 0),
                 "healthcare_coverage": float(row.get("HEALTHCARE_COVERAGE") or 0),
@@ -93,9 +113,9 @@ def load(people):
         CREATE TABLE {TABLE} (
             id SERIAL PRIMARY KEY,
             entity_id INT, patient_uuid TEXT, name TEXT, gender TEXT, race TEXT, ethnicity TEXT, marital TEXT, county TEXT,
-            age_band TEXT, deceased TEXT, healthcare_expenses DOUBLE PRECISION,
+            age INT, age_band TEXT, deceased TEXT, healthcare_expenses DOUBLE PRECISION,
             healthcare_coverage DOUBLE PRECISION, income DOUBLE PRECISION, diabetes INT, hypertension INT);""")
-    cols = ["entity_id", "patient_uuid", "name", "gender", "race", "ethnicity", "marital", "county", "age_band", "deceased",
+    cols = ["entity_id", "patient_uuid", "name", "gender", "race", "ethnicity", "marital", "county", "age", "age_band", "deceased",
             "healthcare_expenses", "healthcare_coverage", "income", "diabetes", "hypertension"]
     psycopg2.extras.execute_values(cur, f"INSERT INTO {TABLE} ({', '.join(cols)}) VALUES %s",
                                    [tuple(p[c] for c in cols) for p in people])
