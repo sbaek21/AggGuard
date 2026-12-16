@@ -168,6 +168,16 @@
         "no",
         "yes"
       ]
+    },
+    "topic": {
+      "values": [
+        "california",
+        "legal",
+        "meetings",
+        "other",
+        "personal",
+        "trading"
+      ]
     }
   },
   "lookup_key": null,

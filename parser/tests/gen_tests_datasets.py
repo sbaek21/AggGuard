@@ -75,7 +75,7 @@ PHRASES = {
         "noun": "emails",
         "nouns": {("is_reply", "yes"): "replies", ("is_reply", "no"): "original emails"},
         "pre": {},
-        "post": {"custodian": "from {surname}", "year": "sent in {}"},
+        "post": {"custodian": "from {surname}", "year": "sent in {}", "topic": {"california": "about California", "legal": "about legal matters", "trading": "about trading", "meetings": "about meetings", "personal": "about personal matters"}},
         "measure": {"recipients": {"avg": ["average number of recipients"], "max": ["most recipients"],
                                    "min": ["fewest recipients"]},
                     "word_count": {"avg": ["average length in words", "average word count"],

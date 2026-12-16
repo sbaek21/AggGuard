@@ -30,7 +30,7 @@ UNITS_SQL = {
     "synthea_notes_noisy": """SELECT DISTINCT ON (n.entity_id) n.*, a.diabetes, a.hypertension, a.age
                               FROM synthea_notes_noisy n JOIN synthea_answers a USING (patient_uuid)
                               ORDER BY n.entity_id, n.visit_no""",
-    "enron": """SELECT e.entity_id, e.custodian, e.year, e.is_reply, a.recipients, a.word_count
+    "enron": """SELECT e.entity_id, e.custodian, e.year, e.is_reply, e.topic, a.recipients, a.word_count
                 FROM enron_emails e JOIN enron_answers a USING (email_id)""",
 }
 
@@ -79,6 +79,8 @@ class Attack:
             return values[0]
         if self.combine == "all_positive":            # count == group size -> everyone has it
             return 1.0 if round(values[0]) == q[0].n_units else 0.0
+        if self.combine == "all_negative":            # count == 0 -> nobody has it
+            return 0.0 if round(values[0]) == 0 else 1.0
         if self.binary or q[0].agg == "count":         # sums of 0/1 values subtract directly
             return values[0] - sum(values[1:])
         rest = q[0].n_units - sum(x.n_units for x in q[1:])
