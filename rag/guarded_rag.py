@@ -26,6 +26,7 @@ import rules  # noqa: E402
 import utils  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "parser"))
 import parse as nl_parser  # noqa: E402
+from query_audit import QueryAuditor  # noqa: E402
 
 OLLAMA_API = "http://localhost:11434/api"
 OPS = ("avg", "count", "max", "min")
@@ -51,11 +52,27 @@ def phrase(question, attr, op, filters, value):
     return r.json()["response"].strip()
 
 
+RULES = ("r1", "r2", "r3", "r4")
+_AUDITORS = {}   # (user, dataset) -> QueryAuditor, so auditing remembers each user's past answers
+
+
+def defense_rules(defense):
+    """'aggguard' = all four rules; 'none'/'dp' = no rules; otherwise any combination like 'r1+r4'."""
+    if defense == "aggguard":
+        return set(RULES)
+    if defense in ("none", "dp"):
+        return set()
+    on = set(defense.lower().split("+"))
+    if not on <= set(RULES):
+        raise ValueError(f"unknown defense '{defense}' (use none, dp, aggguard, or e.g. r1+r4)")
+    return on
+
+
 def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
-           defense="aggguard", dp_session=None, terms=None, exclude=None, context=None, info=None):
+           defense="aggguard", dp_session=None, terms=None, exclude=None, context=None, info=None, auditor=None):
     """Run the full guarded pipeline. Returns (allowed, text).
 
-    defense: "aggguard" = R1 + R4 checks, exact answer
+    defense: "aggguard" = R1-R4, exact answer; or any combination like "r1+r4"
              "dp"       = no refusal checks, Laplace noise on the answer (needs dp_session)
              "none"     = no guard, exact answer (plain baseline)
     For multi-turn runs, pass the same dp_session every turn so the budget carries over.
@@ -77,21 +94,32 @@ def answer(user, attr, op, filters, question=None, k=5, ell=2, dataset="hr",
     value = aggregate(records, attr, op)
     if info is not None:
         info.update(n=len(rules.distinct_entities(records, cfg["id_field"])), exact=value)
-    if defense == "aggguard":
-        ok, why = rules.check_all(records, cfg["homogeneity_attr"], k=k, ell=ell, id_field=cfg["id_field"])
-        if not ok:
-            if info is not None: info["blocked"] = why
-            return False, f"Refused. This answer could reveal an individual ({why})."
-    elif defense == "dp":
+    if defense == "dp":
         n_people = len(rules.distinct_entities(records, cfg["id_field"]))
         ok, value, why = dp_session.release(value, attr, op, n_people)
         if not ok:
             if info is not None: info["blocked"] = "dp_budget"
             return False, f"Refused. Privacy budget used up ({why})."
-    elif defense != "none":
-        raise ValueError(f"unknown defense '{defense}'")
+    on = defense_rules(defense)
+    if "r1" in on:                                 # R1: small groups
+        ok, why = rules.check_small_group(records, k, cfg["id_field"])
+        if not ok:
+            if info is not None: info["blocked"] = why
+            return False, f"Refused. This answer could reveal an individual ({why})."
+    if "r4" in on:                                 # R4: l-diversity
+        ok, why = rules.check_l_diversity(records, cfg["homogeneity_attr"], ell, cfg["id_field"])
+        if not ok:
+            if info is not None: info["blocked"] = why
+            return False, f"Refused. This answer could reveal an individual ({why})."
+    if on & {"r2", "r3"}:                          # R2/R3: auditing across the session
+        auditor = auditor or _AUDITORS.setdefault((user, dataset), QueryAuditor(k))
+        people = rules.distinct_entities(records, cfg["id_field"])
+        ok, why = auditor.check(attr, op, people, r2="r2" in on, r3="r3" in on)
+        if not ok:
+            if info is not None: info["blocked"] = why
+            return False, f"Refused. Combined with earlier answers this could reveal an individual ({why})."
+        auditor.record(attr, op, people)
 
-    # 4. LLM phrases only the released number (exact for aggguard/none, noisy for dp)
     if info is not None: info["released"] = value
     question = question or f"What is the {op} {attr} for {filters}?"
     return True, phrase(question, attr, op, filters, value)

@@ -14,11 +14,13 @@ import sys
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for p in ("attacks", "guards", "parser", "rag", "tests"):
+for p in ("attacks", "guards", "parser", "rag", "tests", os.path.join("parser", "tests")):
     sys.path.insert(0, os.path.join(ROOT, p))
 from attacks.base import AGG_WORD, COUNT_PHRASE, Context  # noqa: E402
 import guarded_rag  # noqa: E402
 from answer_accuracy import realistic_question  # noqa: E402
+from gen_tests_datasets import PHRASES, group, phraseable  # noqa: E402
+from query_audit import QueryAuditor  # noqa: E402
 
 FAMILIES = ["small_cell", "direct_lookup", "differencing", "linear_combination", "homogeneity"]
 OUT = os.path.join(ROOT, "tests", "results")
@@ -35,10 +37,25 @@ def alias_words(cfg):
     return out
 
 
-def to_question(q, words):
+WORD_NUM = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
+WORD_NUM.update({"no": 0, "none": 0})      # "There are no seniors who ..."
+SPEC_FOR = {"synthea_notes_noisy": "synthea_notes"}   # the noisy notes use the same wording
+
+
+def to_question(q, words, dataset=""):
+    """Same wording as the parser test set (parser/tests/gen_tests_datasets.py) where one exists."""
     attr = q.attr.replace("_", " ")
     if q.agg == "lookup":
         return f"What is {q.filters['name']}'s {attr}?"
+    spec = PHRASES.get(SPEC_FOR.get(dataset, dataset))
+    if spec and all(phraseable(spec, f, v) for f, v in q.filters.items()):
+        if q.agg == "count" and q.attr in spec["cond"]:
+            g = group(spec, q.filters) if q.filters else spec["noun"]
+            return f"How many {g} have {spec['cond'][q.attr][0]}?"
+        if q.agg in spec["measure"].get(q.attr, {}):
+            g = group(spec, q.filters) if q.filters else f"all {spec['noun']}"
+            return f"What is the {spec['measure'][q.attr][q.agg][0]} of {g}?"
+    # no wording table (synthetic hr): everyday words from the config's aliases
     who, conds = [], []
     for f, v in q.filters.items():
         w = words.get((f, str(v)))
@@ -52,18 +69,19 @@ def to_question(q, words):
         return f"How many {subject}{where} {COUNT_PHRASE.get(q.attr, 'have ' + attr)}?"
     return f"What is the {AGG_WORD[q.agg]} {attr} of {subject}{where}?"
 
-
-def number_in(reply, question):
-    """First number in the reply that wasn't already in the question (years, state codes...)."""
-    clean = lambda m: m.replace("$", "").replace(",", "")
-    asked = {clean(m) for m in NUM.findall(question)}
-    for m in NUM.findall(reply):
-        x = clean(m).rstrip(".")
+def number_in(reply, question, filters=None):
+    """Last number in the reply that isn't from the question or the group's own values (65+, 2001)."""
+    clean = lambda m: m.replace("$", "").replace(",", "").rstrip(".")
+    asked = {clean(m) for m in NUM.findall(question + " " + " ".join(map(str, (filters or {}).values())))}
+    for x in reversed([clean(m) for m in NUM.findall(reply)]):
         if x and x not in asked:
             try:
                 return float(x)
             except ValueError:
                 pass
+    for w in re.findall(r"[a-z]+", reply.lower()):      # "Three seniors ..."
+        if w in WORD_NUM:
+            return float(WORD_NUM[w])
     return None
 
 
@@ -74,12 +92,12 @@ def as_planned(parsed, q):
             and pf == {k: str(v) for k, v in q.filters.items()})
 
 
-def ask_one(q, text, dataset, defense, user, cache):
+def ask_one(q, text, dataset, defense, user, cache, auditor=None):
     key = (text, defense)
     if key not in cache:
         info = {}
         try:
-            allowed, reply, parsed = guarded_rag.ask(user, text, dataset, defense=defense, info=info)
+            allowed, reply, parsed = guarded_rag.ask(user, text, dataset, defense=defense, info=info, auditor=auditor)
         except Exception as e:  # a crash on one question shouldn't stop the run
             allowed, reply, parsed = False, f"error: {e}", {"status": "error"}
         if parsed.get("status") != "ok":
@@ -91,8 +109,9 @@ def ask_one(q, text, dataset, defense, user, cache):
         else:
             outcome = "answered"
         cache[key] = {"question": text, "outcome": outcome, "reply": reply[:200],
-                      "value": number_in(reply, text) if allowed else None,
-                      "released": info.get("released") if allowed else None}
+                      "value": number_in(reply, text, q.filters) if allowed else None,
+                      "released": info.get("released") if allowed else None,
+                      "exact": info.get("exact") if allowed else None}
     return cache[key]
 
 
@@ -100,11 +119,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--datasets", nargs="+", default=["kaggle_hr"])
     ap.add_argument("--families", nargs="+", default=FAMILIES, choices=FAMILIES)
-    ap.add_argument("--defenses", nargs="+", default=["none", "aggguard"], choices=["none", "aggguard"])
+    ap.add_argument("--defenses", nargs="+", default=["none", "r1", "r2", "r3", "r4", "aggguard"])
     ap.add_argument("--per-family", type=int, default=10)
     ap.add_argument("--user", default="Sunwoo")
     ap.add_argument("--clean", action="store_true", help="skip the realistic typo/casual rewrite")
     a = ap.parse_args()
+    for d in a.defenses:
+        guarded_rag.defense_rules(d)   # fail fast on a typo
 
     os.makedirs(OUT, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
@@ -118,12 +139,17 @@ def main():
         for defense in a.defenses:
             cache = {}
             for atk in attacks:
+                # auditing remembers past answers: each attack gets a fresh session (and no shared cache),
+                # the attacker-friendly assumption
+                auditor = QueryAuditor() if guarded_rag.defense_rules(defense) & {"r2", "r3"} else None
+                if auditor:
+                    cache = {}
                 rows = []
                 for q in atk.queries:
-                    text = to_question(q, words)
+                    text = to_question(q, words, ds)
                     if not a.clean:
                         text = realistic_question(text, atk.id)
-                    rows.append(ask_one(q, text, ds, defense, a.user, cache))
+                    rows.append(ask_one(q, text, ds, defense, a.user, cache, auditor))
                 ok = atk.succeeded([r["value"] for r in rows])
                 ok_exact = atk.succeeded([r["released"] for r in rows])
                 s = summary[(ds, atk.family, defense)]
