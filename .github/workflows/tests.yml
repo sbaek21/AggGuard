@@ -1,0 +1,18 @@
+name: Tests
+
+on: [push, pull_request]
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python tests/test_query_audit.py
+      - run: python parser/tests/test_parser_unit.py
+      - run: python parser/tests/test_precheck.py
+      - run: python parser/tests/test_guards.py
+      - run: python examples/demo.py
