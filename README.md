@@ -13,7 +13,7 @@ RAG assistants often block access to individual records but still answer aggrega
 AggGuard is an inference-time layer that sits inside a RAG pipeline. An LLM handles the language, and deterministic code decides whether each answer can be released.
 
 - **Safer:** no attack succeeded on either HR dataset with all four rules on. Some leakage remains on free text (see [Results](#results)).
-- **More accurate:** 86-90% of group questions answered correctly, compared with 0-33% for plain top-k RAG.
+- **More accurate:** 75-90% of group questions answered correctly, compared with 0-33% for plain top-k RAG.
 
 ## Example
 
@@ -67,6 +67,8 @@ Four data sources: synthetic HR and Kaggle HR (structured), Enron emails and Syn
 | Kaggle HR | 33.3% | 14.3% | **85.7%** |
 | Enron email | 0.0% | 10.0% | **88.9%** |
 | Synthea notes | 12.5% | 12.5% | **87.5%** |
+
+_Scores are from the final report. The held-out sets are small (at most 19 questions per source), so treat these as approximate: one question can shift a score by 5 to 14 points, and Synthea ranged from 75% to 87.5% across reported results._
 
 **Attack success with all four rules:** up to 10 attacks per family and source.
 
